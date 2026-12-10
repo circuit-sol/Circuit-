@@ -12,7 +12,7 @@ import {
   updateOrderShipmentDetails,
 } from '@/lib/db';
 import * as backendApi from '@/lib/backendApi';
-import { executeBatchInitialize } from '@/lib/solana-service';
+import { executeBatchInitialize, fetchDropsUpgradeAuthority } from '@/lib/solana-service';
 import { Transaction } from '@solana/web3.js';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { useAuth } from '@/lib/auth-context';
@@ -54,6 +54,9 @@ interface Edition {
   is_active: boolean;
   published?: boolean;
   chain_status?: string;
+  fulfillment_status?: backendApi.FulfillmentStatus;
+  fulfillment_note?: string | null;
+  fulfillment_updated_at?: string | null;
   social_links?: {
     instagram?: string;
     twitter?: string;
@@ -65,11 +68,13 @@ interface Edition {
 interface DisputeItem {
   id: string;
   order_id: string;
+  batch_id?: string;
   user_email: string;
   drop_id: string;
   reason: string;
-  status: 'active' | 'investigating' | 'refunded' | 'resolved';
+  status: 'active' | 'investigating' | 'refunded' | 'resolved' | 'dismissed';
   is_frozen: boolean;
+  admin_note?: string | null;
   created_at: string;
 }
 
@@ -115,6 +120,7 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [adminRole, setAdminRole] = useState<'admin_authority' | 'platform_authority' | 'upgrade_authority' | null>(null);
   // TEMP: Tracks when /api/chain/status is unavailable so the UI shell renders for testing; remove when switching to fail-closed.
   const [isChainFallbackMode, setIsChainFallbackMode] = useState(false);
   const [liveSolPrice, setLiveSolPrice] = useState<number>(DEFAULT_SOL_MARKET_PRICE);
@@ -130,6 +136,7 @@ export default function AdminDashboard() {
     config_address: string;
     operational_wallet: string;
     admin_wallet: string;
+    upgrade_authority_wallet?: string | null;
   } | null>(null);
 
   // Curation & Approvals (Section 1 Option A)
@@ -323,15 +330,32 @@ export default function AdminDashboard() {
       });
       setEditableStates(statesMap);
 
-      // 5. Load Stored Approvals & Brand Suspensions
+      // 5. Hydrate Brand Suspensions & Edition Fulfillment from DB (with localStorage fallback)
+      if (overviewData?.brands) {
+        setSuspendedBrandIds(
+          overviewData.brands.filter((b) => Boolean(b.suspended_at)).map((b) => b.id)
+        );
+      } else if (typeof window !== 'undefined') {
+        try {
+          setSuspendedBrandIds(JSON.parse(localStorage.getItem('circuit_suspended_brands') || '[]'));
+        } catch (_) {}
+      }
+
+      if (overviewData?.editions) {
+        setFulfilledDropIds(
+          overviewData.editions
+            .filter((e) => e.fulfillment_status === 'fulfilled')
+            .map((e) => e.id)
+        );
+      } else if (typeof window !== 'undefined') {
+        try {
+          setFulfilledDropIds(JSON.parse(localStorage.getItem('circuit_fulfilled_drops') || '[]'));
+        } catch (_) {}
+      }
+
       if (typeof window !== 'undefined') {
         try {
-          const savedApprovals = JSON.parse(localStorage.getItem('circuit_approved_drops') || '[]');
-          setApprovedDropIds(savedApprovals);
-          const savedSuspensions = JSON.parse(localStorage.getItem('circuit_suspended_brands') || '[]');
-          setSuspendedBrandIds(savedSuspensions);
-          const savedFulfilled = JSON.parse(localStorage.getItem('circuit_fulfilled_drops') || '[]');
-          setFulfilledDropIds(savedFulfilled);
+          setApprovedDropIds(JSON.parse(localStorage.getItem('circuit_approved_drops') || '[]'));
         } catch (_) {}
       }
 
@@ -344,8 +368,12 @@ export default function AdminDashboard() {
       }
 
       const orderToDropMap = new Map<string, string>();
+      const orderToBatchMap = new Map<string, string>();
       ordersList.forEach((o) => {
         if (o.id && o.drop_id) orderToDropMap.set(o.id, o.drop_id);
+      });
+      (overviewData?.orders || []).forEach((o) => {
+        if (o.id && o.batch_id) orderToBatchMap.set(o.id, o.batch_id);
       });
 
       const rawReports = overviewData?.reports && Array.isArray(overviewData.reports)
@@ -358,16 +386,29 @@ export default function AdminDashboard() {
           : [];
         const localByOrder = new Map(savedLocal.map((d) => [d.order_id, d]));
 
+        const mapBackendReportStatus = (s?: string): DisputeItem['status'] | undefined => {
+          if (s === 'open') return 'active';
+          if (s === 'under_review') return 'investigating';
+          if (s === 'resolved') return 'resolved';
+          if (s === 'dismissed') return 'dismissed';
+          return undefined;
+        };
+
         const formatted: DisputeItem[] = rawReports.map((r, i) => {
           const existingLocal = localByOrder.get(r.order_id);
+          const backendStatus = mapBackendReportStatus((r as backendApi.AdminReport).status);
+          const batchId = orderToBatchMap.get(r.order_id);
+          const batchEscrow = batchId ? escrowByBatchId[batchId] : undefined;
           return {
             id: existingLocal?.id || `disp-${i + 1}`,
             order_id: r.order_id,
+            batch_id: batchId || existingLocal?.batch_id,
             user_email: r.user_id || 'buyer@circuit.sol',
             drop_id: existingLocal?.drop_id || (r as any).drop_id || orderToDropMap.get(r.order_id) || '',
             reason: r.message,
-            status: existingLocal?.status || 'active',
-            is_frozen: existingLocal?.is_frozen ?? true,
+            status: backendStatus || existingLocal?.status || 'active',
+            is_frozen: batchEscrow ? Boolean(batchEscrow.frozen) : (existingLocal?.is_frozen ?? true),
+            admin_note: (r as backendApi.AdminReport).admin_note ?? existingLocal?.admin_note,
             created_at: r.created_at || new Date().toISOString(),
           };
         });
@@ -416,24 +457,35 @@ export default function AdminDashboard() {
 
       try {
         setLoading(true);
-        // Fetch chain status to get registered admin authority keypair
-        const chainRes = await backendApi.getChainStatus().catch(() => null);
+        // Fetch chain status + on-chain upgrade authority directly from Solana RPC
+        const [chainRes, rpcUpgradeAuth] = await Promise.all([
+          backendApi.getChainStatus().catch(() => null),
+          fetchDropsUpgradeAuthority().catch(() => null),
+        ]);
         if (isCancelled) return;
 
         if (chainRes && chainRes.admin_wallet) {
-          setChainStatus(chainRes);
+          const upgradeAuthWallet = chainRes.upgrade_authority_wallet || rpcUpgradeAuth;
+          setChainStatus({ ...chainRes, upgrade_authority_wallet: upgradeAuthWallet });
           setIsChainFallbackMode(false);
-          const adminKey = chainRes.admin_wallet;
-          if (user.walletAddress !== adminKey) {
+          if (user.walletAddress === chainRes.admin_wallet) {
+            setAdminRole('admin_authority');
+          } else if (user.walletAddress === chainRes.operational_wallet) {
+            setAdminRole('platform_authority');
+          } else if (upgradeAuthWallet && user.walletAddress === upgradeAuthWallet) {
+            setAdminRole('upgrade_authority');
+          } else {
+            setAdminRole(null);
             setIsAuthorized(false);
             setAuthError(
-              `Connected keypair (${user.walletAddress.slice(0, 4)}...${user.walletAddress.slice(-4)}) does not match the designated Circuit Admin Authority (${adminKey.slice(0, 4)}...${adminKey.slice(-4)}).`
+              `Connected keypair (${user.walletAddress.slice(0, 4)}...${user.walletAddress.slice(-4)}) does not match any authorized Circuit protocol authority (Admin, Platform, or Upgrade Authority).`
             );
             setLoading(false);
             return;
           }
         } else {
           // TEMP: Fail-open UI shell for testing when /api/chain/status is unreachable; remove for fail-closed production.
+          setAdminRole(null);
           setIsChainFallbackMode(true);
         }
 
@@ -496,19 +548,26 @@ export default function AdminDashboard() {
     }
   };
 
-  const toggleBrandSuspension = (brandId: string, brandName: string) => {
+  const toggleBrandSuspension = async (brandId: string, brandName: string) => {
     const isSuspended = suspendedBrandIds.includes(brandId);
-    let next: string[];
-    if (isSuspended) {
-      next = suspendedBrandIds.filter(id => id !== brandId);
-      showToast('✓ Brand Restored', `Atelier "${brandName}" status returned to good standing.`);
-    } else {
-      next = [...suspendedBrandIds, brandId];
-      showToast('⚠ Brand Suspended', `Atelier "${brandName}" suspended for terms breach.`);
-    }
-    setSuspendedBrandIds(next);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('circuit_suspended_brands', JSON.stringify(next));
+    const nextSuspended = !isSuspended;
+    try {
+      await backendApi.updateAdminBrandSuspension(brandId, {
+        suspended: nextSuspended,
+        reason: nextSuspended ? 'Suspended via Circuit Admin Dashboard' : undefined,
+      });
+      const next = nextSuspended
+        ? [...suspendedBrandIds, brandId]
+        : suspendedBrandIds.filter(id => id !== brandId);
+      setSuspendedBrandIds(next);
+      showToast(
+        nextSuspended ? '⚠ Brand Suspended' : '✓ Brand Restored',
+        nextSuspended
+          ? `Atelier "${brandName}" suspended and persisted.`
+          : `Atelier "${brandName}" restored to good standing.`
+      );
+    } catch (err: any) {
+      showToast('✗ Action Failed', err?.message || 'Could not update brand suspension.');
     }
   };
 
@@ -516,39 +575,80 @@ export default function AdminDashboard() {
 
   const handleDisputeAction = async (
     disputeId: string,
-    action: 'freeze' | 'unfreeze' | 'refund' | 'pay_seller' | 'resolve'
+    action: 'freeze' | 'unfreeze' | 'refund' | 'pay_seller' | 'resolve' | 'dismiss'
   ) => {
     setIsProcessingDispute(disputeId);
     try {
       const target = disputes.find(d => d.id === disputeId);
       if (!target) return;
 
-      if (action === 'freeze') {
-        const updated = disputes.map(d => d.id === disputeId ? { ...d, is_frozen: true, status: 'investigating' as const } : d);
-        setDisputes(updated);
-        localStorage.setItem('circuit_disputes_list', JSON.stringify(updated));
-        showToast('🔒 Escrow Frozen', '70% Balance automatic payout paused. Funds protected in vault.');
-      } else if (action === 'unfreeze') {
-        const updated = disputes.map(d => d.id === disputeId ? { ...d, is_frozen: false } : d);
-        setDisputes(updated);
-        localStorage.setItem('circuit_disputes_list', JSON.stringify(updated));
-        showToast('🔓 Escrow Unfrozen', 'Escrow release timer restored.');
-      } else if (action === 'refund') {
-        const updated = disputes.map(d => d.id === disputeId ? { ...d, status: 'refunded' as const, is_frozen: false } : d);
-        setDisputes(updated);
-        localStorage.setItem('circuit_disputes_list', JSON.stringify(updated));
-        showToast('✓ Refund Executed', `Escrow deposit refunded to buyer (${target.user_email}).`);
-      } else if (action === 'pay_seller') {
-        const updated = disputes.map(d => d.id === disputeId ? { ...d, status: 'resolved' as const, is_frozen: false } : d);
-        setDisputes(updated);
-        localStorage.setItem('circuit_disputes_list', JSON.stringify(updated));
-        showToast('✓ Balance Released', 'Remaining 70% balance transferred to designer atelier.');
-      } else if (action === 'resolve') {
-        const updated = disputes.map(d => d.id === disputeId ? { ...d, status: 'resolved' as const } : d);
-        setDisputes(updated);
-        localStorage.setItem('circuit_disputes_list', JSON.stringify(updated));
-        showToast('✓ Dispute Closed', 'Issue marked resolved and logged in platform audit.');
+      const batchId = target.batch_id || (target.drop_id ? batchesByEdition[target.drop_id]?.[0]?.id : undefined);
+
+      if (
+        batchId &&
+        signTransaction &&
+        (action === 'freeze' || action === 'unfreeze' || action === 'refund' || action === 'pay_seller')
+      ) {
+        const chainAction = action === 'pay_seller' ? 'seller_payment' : action;
+        const intent = await backendApi.prepareBatchAction(batchId, {
+          action: chainAction,
+          ...(action === 'refund' ? { order_id: target.order_id } : {}),
+          reason: `Dispute ${action} for order ${target.order_id}`,
+        });
+        const tx = Transaction.from(Buffer.from(intent.transaction_base64, 'base64'));
+        const signed = await signTransaction(tx);
+        const signedBase64 = Buffer.from(signed.serialize()).toString('base64');
+        const sub = await backendApi.submitChainIntent(intent.intent_id, signedBase64);
+        await backendApi.confirmChainIntent(intent.intent_id, sub.signature);
       }
+
+      const backendStatus: backendApi.AdminReportStatus =
+        action === 'freeze'
+          ? 'under_review'
+          : action === 'dismiss'
+            ? 'dismissed'
+            : action === 'unfreeze'
+              ? 'open'
+              : 'resolved';
+
+      try {
+        await backendApi.updateAdminReportStatus(target.order_id, {
+          status: backendStatus,
+          admin_note: `Action: ${action}`,
+        });
+      } catch (persistErr) {
+        console.warn('Report status persistence notice:', persistErr);
+      }
+
+      const uiStatus: DisputeItem['status'] =
+        action === 'freeze'
+          ? 'investigating'
+          : action === 'refund'
+            ? 'refunded'
+            : action === 'dismiss'
+              ? 'dismissed'
+              : action === 'unfreeze'
+                ? 'active'
+                : 'resolved';
+
+      const nextFrozen = action === 'freeze' ? true : action === 'resolve' ? target.is_frozen : false;
+      const updated = disputes.map(d =>
+        d.id === disputeId ? { ...d, status: uiStatus, is_frozen: nextFrozen } : d
+      );
+      setDisputes(updated);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('circuit_disputes_list', JSON.stringify(updated));
+      }
+
+      const toastMap: Record<typeof action, [string, string]> = {
+        freeze: ['🔒 Escrow Frozen', '70% Balance payout paused and dispute marked Under Review.'],
+        unfreeze: ['🔓 Escrow Unfrozen', 'Escrow release timer restored.'],
+        refund: ['✓ Refund Executed', `Refund recorded for buyer (${target.user_email}).`],
+        pay_seller: ['✓ Balance Released', 'Remaining 70% balance released to designer atelier.'],
+        resolve: ['✓ Dispute Resolved', 'Issue marked resolved and persisted.'],
+        dismiss: ['○ Dispute Dismissed', 'Issue dismissed and persisted.'],
+      };
+      showToast(toastMap[action][0], toastMap[action][1]);
     } catch (err: any) {
       console.error('Dispute mediation error:', err);
       showToast('✗ Mediation Error', err?.message || 'Failed to process dispute action.');
@@ -700,21 +800,27 @@ export default function AdminDashboard() {
     return 'open';
   };
 
-  const toggleDropFulfilled = (editionId: string) => {
+  const toggleDropFulfilled = async (editionId: string) => {
     const isCurrentlyFulfilled = fulfilledDropIds.includes(editionId);
-    const next = isCurrentlyFulfilled
-      ? fulfilledDropIds.filter((id) => id !== editionId)
-      : [...fulfilledDropIds, editionId];
-    setFulfilledDropIds(next);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('circuit_fulfilled_drops', JSON.stringify(next));
+    const nextStatus: backendApi.FulfillmentStatus = isCurrentlyFulfilled ? 'in_production' : 'fulfilled';
+    try {
+      await backendApi.updateAdminEditionFulfillment(editionId, {
+        status: nextStatus,
+        note: isCurrentlyFulfilled ? 'Reverted to closed/in production' : 'Marked fulfilled via Admin Dashboard',
+      });
+      const next = isCurrentlyFulfilled
+        ? fulfilledDropIds.filter((id) => id !== editionId)
+        : [...fulfilledDropIds, editionId];
+      setFulfilledDropIds(next);
+      showToast(
+        isCurrentlyFulfilled ? 'Marked Closed' : '✓ Marked Fulfilled',
+        isCurrentlyFulfilled
+          ? 'Collection returned to Closed status.'
+          : 'Collection marked as Fulfilled and persisted.'
+      );
+    } catch (err: any) {
+      showToast('✗ Action Failed', err?.message || 'Could not update collection fulfillment.');
     }
-    showToast(
-      isCurrentlyFulfilled ? 'Marked Closed' : '✓ Marked Fulfilled',
-      isCurrentlyFulfilled
-        ? 'Collection returned to Closed status.'
-        : 'Collection marked as Fulfilled.'
-    );
   };
 
   // Money / Payment Oversight: On-chain Freeze / Unfreeze 70% Escrow
@@ -772,7 +878,7 @@ export default function AdminDashboard() {
     if (disputeFilter === 'all') return true;
     if (disputeFilter === 'active') return d.status === 'active' || d.status === 'investigating';
     if (disputeFilter === 'frozen') return d.is_frozen;
-    if (disputeFilter === 'resolved') return d.status === 'resolved' || d.status === 'refunded';
+    if (disputeFilter === 'resolved') return d.status === 'resolved' || d.status === 'refunded' || d.status === 'dismissed';
     return true;
   });
 
@@ -865,9 +971,26 @@ export default function AdminDashboard() {
         {/* ── Protocol Clearance Header ─────────────────────────────────── */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 mb-8 pb-6 border-b border-white/10 print:hidden">
           <div>
-            <div className="flex items-center gap-3 mb-2">
+            <div className="flex flex-wrap items-center gap-2.5 mb-2">
               <span className="text-[0.6rem] font-mono font-bold tracking-[0.3em] uppercase text-blue-400 bg-blue-500/10 border border-blue-500/20 px-2.5 py-0.5 rounded-full">
                 Circuit Protocol Command
+              </span>
+              <span className={`text-[0.6rem] font-mono px-2.5 py-0.5 rounded-full border font-bold uppercase ${
+                adminRole === 'admin_authority'
+                  ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30'
+                  : adminRole === 'platform_authority'
+                    ? 'text-blue-300 bg-blue-500/15 border-blue-500/30'
+                    : adminRole === 'upgrade_authority'
+                      ? 'text-purple-300 bg-purple-500/15 border-purple-500/30'
+                      : 'text-amber-300 bg-amber-500/15 border-amber-500/30'
+              }`}>
+                {adminRole === 'admin_authority'
+                  ? 'Role: Admin Authority (Full Escrow Control)'
+                  : adminRole === 'platform_authority'
+                    ? 'Role: Platform Authority (Operations · Read-Only Escrow)'
+                    : adminRole === 'upgrade_authority'
+                      ? 'Role: Upgrade Authority (Protocol · Read-Only)'
+                      : 'Role: Unverified (Testing Shell)'}
               </span>
               <span className="text-[0.6rem] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -1626,6 +1749,10 @@ export default function AdminDashboard() {
                                 <span className="text-[0.65rem] text-[#666]">Draft (Off-chain)</span>
                               ) : balanceReleased ? (
                                 <span className="text-[0.65rem] text-[#666]">Settled</span>
+                              ) : adminRole && adminRole !== 'admin_authority' ? (
+                                <span className="text-[0.65rem] text-amber-300/80" title="Only Admin Authority can sign freeze/unfreeze on-chain">
+                                  Admin Authority Only
+                                </span>
                               ) : isFrozen ? (
                                 <button
                                   type="button"
@@ -2381,52 +2508,69 @@ export default function AdminDashboard() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          {d.is_frozen ? (
-                            <button
-                              type="button"
-                              onClick={() => handleDisputeAction(d.id, 'unfreeze')}
-                              disabled={isBusy}
-                              className="px-3.5 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-white text-xs font-mono border border-white/10 transition-all"
-                            >
-                              Unfreeze Escrow
-                            </button>
+                          {adminRole && adminRole !== 'admin_authority' ? (
+                            <span className="text-xs font-mono text-amber-300/80 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/20">
+                              Read-Only ({adminRole === 'platform_authority' ? 'Platform Authority' : 'Upgrade Authority'}) — Escrow actions require Admin Authority
+                            </span>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleDisputeAction(d.id, 'freeze')}
-                              disabled={isBusy}
-                              className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 text-xs font-mono border border-amber-500/40 transition-all"
-                            >
-                              Freeze 70% Escrow
-                            </button>
+                            <>
+                              {d.is_frozen ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDisputeAction(d.id, 'unfreeze')}
+                                  disabled={isBusy}
+                                  className="px-3.5 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-white text-xs font-mono border border-white/10 transition-all"
+                                >
+                                  Unfreeze Escrow
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDisputeAction(d.id, 'freeze')}
+                                  disabled={isBusy}
+                                  className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 text-xs font-mono border border-amber-500/40 transition-all"
+                                >
+                                  Freeze 70% Escrow
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => handleDisputeAction(d.id, 'refund')}
+                                disabled={isBusy}
+                                className="px-3.5 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-bold uppercase tracking-wider border border-red-500/30 transition-all"
+                              >
+                                Execute Buyer Refund
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDisputeAction(d.id, 'pay_seller')}
+                                disabled={isBusy}
+                                className="px-3.5 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-bold uppercase tracking-wider border border-emerald-500/30 transition-all"
+                              >
+                                Release to Atelier
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDisputeAction(d.id, 'resolve')}
+                                disabled={isBusy}
+                                className="px-4 py-2 rounded-xl bg-white text-black text-xs font-bold uppercase tracking-wider hover:bg-neutral-200 transition-all"
+                              >
+                                Mark Resolved
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDisputeAction(d.id, 'dismiss')}
+                                disabled={isBusy}
+                                className="px-3.5 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-[#aaa] hover:text-white text-xs font-mono border border-white/10 transition-all"
+                              >
+                                Dismiss
+                              </button>
+                            </>
                           )}
-
-                          <button
-                            type="button"
-                            onClick={() => handleDisputeAction(d.id, 'refund')}
-                            disabled={isBusy}
-                            className="px-3.5 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-bold uppercase tracking-wider border border-red-500/30 transition-all"
-                          >
-                            Execute Buyer Refund
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDisputeAction(d.id, 'pay_seller')}
-                            disabled={isBusy}
-                            className="px-3.5 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-bold uppercase tracking-wider border border-emerald-500/30 transition-all"
-                          >
-                            Release to Atelier
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDisputeAction(d.id, 'resolve')}
-                            disabled={isBusy}
-                            className="px-4 py-2 rounded-xl bg-white text-black text-xs font-bold uppercase tracking-wider hover:bg-neutral-200 transition-all"
-                          >
-                            Mark Resolved
-                          </button>
                         </div>
                       </div>
                     </div>

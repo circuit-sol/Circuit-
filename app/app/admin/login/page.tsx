@@ -5,24 +5,36 @@ import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
 import * as backendApi from '@/lib/backendApi';
+import { fetchDropsUpgradeAuthority } from '@/lib/solana-service';
 import { useAuth } from '@/lib/auth-context';
 import AdminNavbar from '@/components/AdminNavbar';
 
 export default function AdminLoginPage() {
-  const [adminWallet, setAdminWallet] = useState<string | null>(null);
+  const [chainAuthorities, setChainAuthorities] = useState<{
+    admin_wallet: string;
+    operational_wallet: string;
+    upgrade_authority_wallet?: string | null;
+  } | null>(null);
   const [loadingChain, setLoadingChain] = useState(true);
   const [error, setError] = useState('');
   const router = useRouter();
   const { user, isSignedIn, triggerConnect, isAuthenticating } = useAuth();
 
-  // Load configured protocol admin authority on mount
+  // Load configured protocol authorities on mount
   useEffect(() => {
     let isMounted = true;
     async function loadAuthority() {
       try {
-        const chainRes = await backendApi.getChainStatus();
+        const [chainRes, rpcUpgradeAuth] = await Promise.all([
+          backendApi.getChainStatus().catch(() => null),
+          fetchDropsUpgradeAuthority().catch(() => null),
+        ]);
         if (chainRes?.admin_wallet && isMounted) {
-          setAdminWallet(chainRes.admin_wallet);
+          setChainAuthorities({
+            admin_wallet: chainRes.admin_wallet,
+            operational_wallet: chainRes.operational_wallet,
+            upgrade_authority_wallet: chainRes.upgrade_authority_wallet || rpcUpgradeAuth,
+          });
         }
       } catch (err) {
         console.warn('Could not fetch chain status on login:', err);
@@ -36,23 +48,28 @@ export default function AdminLoginPage() {
     };
   }, []);
 
-  // When signed in with wallet, verify authority
+  // When signed in with wallet, verify against the 3 on-chain authority roles
   useEffect(() => {
     if (isSignedIn && user?.walletAddress) {
-      if (adminWallet) {
-        if (user.walletAddress === adminWallet) {
+      if (chainAuthorities) {
+        const allowed = [
+          chainAuthorities.admin_wallet,
+          chainAuthorities.operational_wallet,
+          chainAuthorities.upgrade_authority_wallet,
+        ].filter(Boolean);
+        if (allowed.includes(user.walletAddress)) {
           router.push('/admin');
         } else {
           setError(
-            `Connected keypair (${user.walletAddress.slice(0, 4)}...${user.walletAddress.slice(-4)}) is not the authorized Circuit Admin Authority (${adminWallet.slice(0, 4)}...${adminWallet.slice(-4)}). Please connect using the designated admin keypair.`
+            `Connected keypair (${user.walletAddress.slice(0, 4)}...${user.walletAddress.slice(-4)}) does not match any authorized Circuit protocol authority (Admin, Platform, or Upgrade Authority).`
           );
         }
       } else {
-        // If chain status was unreachable, attempt route transition
+        // If chain status was unreachable, attempt route transition (shows temporary fail-open notice)
         router.push('/admin');
       }
     }
-  }, [isSignedIn, user, adminWallet, router]);
+  }, [isSignedIn, user, chainAuthorities, router]);
 
   return (
     <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center p-6 selection:bg-white selection:text-black">
@@ -88,21 +105,29 @@ export default function AdminLoginPage() {
             Circuit operates non-custodial Anchor treasury contracts on Solana. Administrative commands, dispute resolutions, and drop curations require cryptographic signatures matching the designated admin authority keypair.
           </p>
 
-          {/* Admin Authority Address Card */}
-          <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/[0.06] flex flex-col gap-1.5 font-mono text-xs">
+          {/* Protocol Authority Roles Card */}
+          <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/[0.06] flex flex-col gap-2 font-mono text-xs">
             <span className="text-[#666] text-[0.6rem] uppercase tracking-wider font-semibold">
-              Designated Admin Authority
+              Authorized Protocol Roles (Verified On-Chain)
             </span>
             {loadingChain ? (
               <span className="text-[#555] text-xs">Querying on-chain config...</span>
-            ) : adminWallet ? (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-white font-mono text-[0.7rem] truncate select-all">
-                  {adminWallet}
-                </span>
-                <span className="text-[0.55rem] uppercase px-2 py-0.5 rounded bg-blue-500/10 text-blue-300 border border-blue-500/20 whitespace-nowrap">
-                  Verified PDA
-                </span>
+            ) : chainAuthorities ? (
+              <div className="space-y-1.5 text-[0.68rem]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-emerald-400 shrink-0">Admin Authority:</span>
+                  <span className="text-white truncate select-all">{chainAuthorities.admin_wallet}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-blue-400 shrink-0">Platform Authority:</span>
+                  <span className="text-white/80 truncate select-all">{chainAuthorities.operational_wallet}</span>
+                </div>
+                {chainAuthorities.upgrade_authority_wallet && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-purple-400 shrink-0">Upgrade Authority:</span>
+                    <span className="text-white/80 truncate select-all">{chainAuthorities.upgrade_authority_wallet}</span>
+                  </div>
+                )}
               </div>
             ) : (
               <span className="text-[#888] text-xs">Dynamic RPC Authority</span>

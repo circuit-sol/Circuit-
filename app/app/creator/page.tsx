@@ -684,6 +684,13 @@ export default function CreatorStudioPage() {
     setIsSavingDraft(true);
     try {
       const formattedSocials = formatSocialLinks(editionForm);
+      const deliveryFields = {
+        allows_delivery: Boolean(editionForm.allows_delivery),
+        delivery_fee_usd: editionForm.allows_delivery
+          ? Math.round((Number(editionForm.delivery_fee_usd) || 0) * 100) / 100
+          : 0,
+        delivery_notes: editionForm.delivery_notes.trim().slice(0, 2000),
+      };
       if (isEditingExisting && editingEditionId) {
         await backendApi.updateEditionDraft(editingEditionId, {
           name: editionForm.name.trim(),
@@ -694,6 +701,7 @@ export default function CreatorStudioPage() {
           headpiece: editionForm.headpiece.trim(),
           embroidery: editionForm.embroidery.trim(),
           social_links: formattedSocials,
+          ...deliveryFields,
         });
       } else {
         await backendApi.createEdition({
@@ -707,6 +715,7 @@ export default function CreatorStudioPage() {
           headpiece: editionForm.headpiece.trim(),
           embroidery: editionForm.embroidery.trim(),
           social_links: formattedSocials,
+          ...deliveryFields,
         });
         setIsEditingExisting(true);
         setEditingEditionId(slugId);
@@ -1010,6 +1019,13 @@ export default function CreatorStudioPage() {
       // Step A: Save or Update Edition Draft
       setDeployStepText('1/4 Saving collection design metadata...');
       const formattedSocials = formatSocialLinks(editionForm);
+      const deliveryFields = {
+        allows_delivery: Boolean(editionForm.allows_delivery),
+        delivery_fee_usd: editionForm.allows_delivery
+          ? Math.round((Number(editionForm.delivery_fee_usd) || 0) * 100) / 100
+          : 0,
+        delivery_notes: editionForm.delivery_notes.trim().slice(0, 2000),
+      };
       if (isEditingExisting && editingEditionId) {
         await backendApi.updateEditionDraft(editingEditionId, {
           name: editionForm.name.trim(),
@@ -1020,6 +1036,7 @@ export default function CreatorStudioPage() {
           headpiece: editionForm.headpiece.trim(),
           embroidery: editionForm.embroidery.trim(),
           social_links: formattedSocials,
+          ...deliveryFields,
         });
       } else {
         await backendApi.createEdition({
@@ -1033,6 +1050,7 @@ export default function CreatorStudioPage() {
           headpiece: editionForm.headpiece.trim(),
           embroidery: editionForm.embroidery.trim(),
           social_links: formattedSocials,
+          ...deliveryFields,
         });
       }
 

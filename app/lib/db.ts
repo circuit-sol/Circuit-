@@ -357,6 +357,14 @@ export async function saveEdition(editionData: any) {
       fabric: editionData.fabric,
       headpiece: editionData.headpiece,
       embroidery: editionData.embroidery,
+      ...(editionData.social_links ? { social_links: editionData.social_links } : {}),
+      ...(editionData.allows_delivery !== undefined ? {
+        allows_delivery: Boolean(editionData.allows_delivery),
+        delivery_fee_usd: editionData.allows_delivery
+          ? Math.round((Number(editionData.delivery_fee_usd) || 0) * 100) / 100
+          : 0,
+        delivery_notes: String(editionData.delivery_notes || '').trim().slice(0, 2000),
+      } : {}),
     };
 
     const res = await backendApi.createEdition(payload);

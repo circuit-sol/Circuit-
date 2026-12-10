@@ -657,6 +657,28 @@ export function parseError(err: unknown): string {
 
 export const parseSolanaError = parseError;
 
+/**
+ * Reads the on-chain Upgrade Authority of the Circuit Drops program directly
+ * from the BPF Loader Upgradeable ProgramData account (no backend needed).
+ */
+export async function fetchDropsUpgradeAuthority(): Promise<string | null> {
+  try {
+    const connection = new Connection(RPC_ENDPOINT, 'confirmed');
+    const progInfo = await connection.getAccountInfo(new PublicKey(DROPS_PROGRAM_ID));
+    if (!progInfo || progInfo.data.length < 36) return null;
+    const view = new DataView(progInfo.data.buffer, progInfo.data.byteOffset, progInfo.data.byteLength);
+    if (view.getUint32(0, true) !== 2) return null;
+    const programDataKey = new PublicKey(progInfo.data.subarray(4, 36));
+    const pdInfo = await connection.getAccountInfo(programDataKey);
+    if (!pdInfo || pdInfo.data.length < 45) return null;
+    const pdView = new DataView(pdInfo.data.buffer, pdInfo.data.byteOffset, pdInfo.data.byteLength);
+    if (pdView.getUint32(0, true) !== 3 || pdInfo.data[12] !== 1) return null;
+    return new PublicKey(pdInfo.data.subarray(13, 45)).toBase58();
+  } catch {
+    return null;
+  }
+}
+
 // ── Demo Controls ────────────────────────────────────────────────────
 
 export function resetState(): void {

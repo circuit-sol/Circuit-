@@ -43,6 +43,8 @@ export interface Brand {
   slug: string;
   payment_wallet_address: string;
   role: 'owner' | 'editor' | 'member';
+  suspended_at?: string | null;
+  suspension_reason?: string | null;
 }
 
 export interface EditionImage {
@@ -50,6 +52,8 @@ export interface EditionImage {
   url: string;
   tag?: string;
 }
+
+export type FulfillmentStatus = 'pending' | 'in_production' | 'ready_for_collection' | 'fulfilled';
 
 export interface Edition {
   id: string;
@@ -68,6 +72,12 @@ export interface Edition {
     whatsapp?: string;
     support_email?: string;
   };
+  allows_delivery?: boolean;
+  delivery_fee_usd?: number;
+  delivery_notes?: string;
+  fulfillment_status?: FulfillmentStatus;
+  fulfillment_note?: string | null;
+  fulfillment_updated_at?: string | null;
   is_active?: boolean;
   published?: boolean;
   chain_status?: string;
@@ -91,6 +101,9 @@ export interface CreateEditionPayload {
     whatsapp?: string;
     support_email?: string;
   };
+  allows_delivery?: boolean;
+  delivery_fee_usd?: number;
+  delivery_notes?: string;
 }
 
 export interface UpdateEditionPayload {
@@ -107,6 +120,9 @@ export interface UpdateEditionPayload {
     whatsapp?: string;
     support_email?: string;
   };
+  allows_delivery?: boolean;
+  delivery_fee_usd?: number;
+  delivery_notes?: string;
 }
 
 export interface PickupLocation {
@@ -641,6 +657,7 @@ export function getChainStatus() {
     config_address: string;
     operational_wallet: string;
     admin_wallet: string;
+    upgrade_authority_wallet?: string | null;
   }>('/api/chain/status', {
     method: 'GET',
   });
@@ -830,9 +847,20 @@ export function prepareBatchAction(batchId: string, payload: {
   }, true);
 }
 
+export type AdminReportStatus = 'open' | 'under_review' | 'resolved' | 'dismissed';
+
+export interface AdminReport {
+  order_id: string;
+  user_id: string;
+  message: string;
+  created_at: string;
+  status?: AdminReportStatus;
+  admin_note?: string | null;
+}
+
 /** Retrieve all submitted reports for Circuit admin review */
 export function getAdminReports() {
-  return request<{ reports: Array<{ order_id: string; user_id: string; message: string; created_at: string }> }>(
+  return request<{ reports: AdminReport[] }>(
     '/api/chain/admin/reports',
     { method: 'GET' },
     true
@@ -846,8 +874,54 @@ export function getAdminOverview() {
     editions: Edition[];
     batches: Batch[];
     orders: ChainOrder[];
-    reports: Array<{ order_id: string; user_id: string; message: string; created_at: string }>;
+    reports: AdminReport[];
+    truncated?: Record<string, boolean>;
   }>('/api/chain/admin/overview', { method: 'GET' }, true);
+}
+
+/** Persist admin dispute report status and optional note */
+export function updateAdminReportStatus(
+  orderId: string,
+  payload: { status: AdminReportStatus; admin_note?: string }
+) {
+  return request<{ report: AdminReport }>(
+    `/api/chain/admin/reports/${encodeURIComponent(orderId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+    true
+  );
+}
+
+/** Persist brand suspension / reinstatement */
+export function updateAdminBrandSuspension(
+  brandId: string,
+  payload: { suspended: boolean; reason?: string }
+) {
+  return request<{ brand: Brand }>(
+    `/api/chain/admin/brands/${encodeURIComponent(brandId)}/suspension`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+    true
+  );
+}
+
+/** Persist edition fulfillment status */
+export function updateAdminEditionFulfillment(
+  editionId: string,
+  payload: { status: FulfillmentStatus; note?: string }
+) {
+  return request<{ fulfillment: { edition_id: string; status: FulfillmentStatus; note?: string } }>(
+    `/api/chain/admin/editions/${encodeURIComponent(editionId)}/fulfillment`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+    true
+  );
 }
 
 /** Retrieve detailed chain order inspection for Circuit admin */
