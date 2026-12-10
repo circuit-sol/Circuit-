@@ -6,6 +6,9 @@ const { createClient } = require("@supabase/supabase-js");
 const createEditionImageRoutes = require("./editionImageRoutes");
 const createBatchRoutes = require("./batchRoutes");
 const createChainRoutes = require("./chain/routes");
+const { PublicKey } = require("@solana/web3.js");
+const { normalizeSocialLinks } = require("./editionSocial");
+const { DELIVERY_FIELDS, normalizeDelivery } = require("./editionDelivery");
 
 if (!process.env.SUPABASE_URL)
   throw new Error("SUPABASE_URL is not set in environment");
@@ -400,7 +403,8 @@ router.get("/brands/me", requireAuth, async (req, res) => {
           id,
           name,
           slug,
-          payment_wallet_address
+          payment_wallet_address,
+          suspended_at
         )
       `,
       )
@@ -525,6 +529,131 @@ router.post("/brands", requireAuth, async (req, res) => {
     });
   }
 });
+
+// PATCH /api/brands/:id — owner updates brand name and/or payment wallet.
+// Batches already reserved for chain initialization keep the payment wallet that
+// was snapshotted into their chain_terms; only future batches use the new one.
+router.patch(
+  "/brands/:id",
+  requireAuth,
+  requireCurrentAccount,
+  async (req, res) => {
+    res.set("Cache-Control", "no-store");
+
+    try {
+      const { id } = req.params;
+      const body = req.body;
+
+      if (
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          id,
+        )
+      ) {
+        return res.status(400).json({ error: "INVALID_BRAND_ID" });
+      }
+
+      if (
+        !body ||
+        typeof body !== "object" ||
+        Array.isArray(body) ||
+        Object.keys(body).length === 0
+      ) {
+        return res.status(400).json({ error: "INVALID_BRAND_CHANGES" });
+      }
+
+      const allowedFields = ["name", "payment_wallet_address"];
+      const unsupportedFields = Object.keys(body).filter(
+        (key) => !allowedFields.includes(key),
+      );
+
+      if (unsupportedFields.length) {
+        return res.status(400).json({
+          error: "UNSUPPORTED_FIELDS",
+          fields: unsupportedFields,
+        });
+      }
+
+      const changes = {};
+
+      if (Object.hasOwn(body, "name")) {
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+
+        if (
+          !name ||
+          [...name].length > 120 ||
+          /[\u0000-\u001f\u007f]/.test(name)
+        ) {
+          return res.status(400).json({ error: "INVALID_BRAND_NAME" });
+        }
+
+        changes.name = name;
+      }
+
+      if (Object.hasOwn(body, "payment_wallet_address")) {
+        const wallet =
+          typeof body.payment_wallet_address === "string"
+            ? body.payment_wallet_address.trim()
+            : "";
+        let valid = false;
+
+        try {
+          // Round-trip so only canonical base58 Solana addresses pass.
+          valid = new PublicKey(wallet).toBase58() === wallet;
+        } catch {
+          valid = false;
+        }
+
+        if (!valid) {
+          return res.status(400).json({ error: "INVALID_PAYMENT_WALLET" });
+        }
+
+        changes.payment_wallet_address = wallet;
+      }
+
+      // Only brand owners may change the brand's name or where it is paid.
+      const { data: membership, error: membershipError } = await supabase
+        .from("brand_memberships")
+        .select("role")
+        .eq("brand_id", id.toLowerCase())
+        .eq("user_id", req.auth.userId)
+        .maybeSingle();
+
+      if (membershipError) throw membershipError;
+
+      if (!membership || membership.role !== "owner") {
+        return res.status(403).json({ error: "BRAND_ACCESS_DENIED" });
+      }
+
+      const { data: current, error: currentError } = await supabase
+        .from("brands")
+        .select("suspended_at")
+        .eq("id", id.toLowerCase())
+        .maybeSingle();
+
+      if (currentError) throw currentError;
+      if (!current) return res.status(404).json({ error: "BRAND_NOT_FOUND" });
+      if (current.suspended_at) {
+        return res.status(403).json({ error: "BRAND_SUSPENDED" });
+      }
+
+      const { data: brand, error } = await supabase
+        .from("brands")
+        .update(changes)
+        .eq("id", id.toLowerCase())
+        .select("id, name, slug, payment_wallet_address, created_at")
+        .maybeSingle();
+
+      if (error) throw error;
+      if (!brand) return res.status(404).json({ error: "BRAND_NOT_FOUND" });
+
+      return res.json({ brand: { ...brand, role: membership.role } });
+    } catch (error) {
+      console.error("Update brand failed:", error.message);
+
+      return res.status(500).json({ error: "BRAND_UPDATE_FAILED" });
+    }
+  },
+);
 
 // ── BRANDS END ──────────────────────────────────────────────────────────────────
 
@@ -709,6 +838,8 @@ router.post("/editions", requireAuth, async (req, res) => {
       "fabric",
       "headpiece",
       "embroidery",
+      "social_links",
+      ...DELIVERY_FIELDS,
     ]);
 
     const unsupportedFields = Object.keys(body).filter(
@@ -788,6 +919,27 @@ router.post("/editions", requireAuth, async (req, res) => {
       }
     }
 
+    let delivery;
+    try {
+      delivery = normalizeDelivery(body);
+    } catch (validationError) {
+      if (validationError.message !== "INVALID_FIELD") throw validationError;
+
+      return res.status(400).json({
+        error: "INVALID_FIELD",
+        field: validationError.field,
+      });
+    }
+
+    let socialLinks;
+    if (body.social_links !== undefined) {
+      try {
+        socialLinks = normalizeSocialLinks(body.social_links);
+      } catch {
+        return res.status(400).json({ error: "INVALID_SOCIAL_LINKS" });
+      }
+    }
+
     // Reject a token whose wallet no longer matches the account.
     const { data: user, error: userError } = await supabase
       .from("users")
@@ -817,6 +969,19 @@ router.post("/editions", requireAuth, async (req, res) => {
       return res.status(403).json({ error: "BRAND_ACCESS_DENIED" });
     }
 
+    // A brand suspended by an admin cannot create new editions.
+    const { data: brand, error: brandError } = await supabase
+      .from("brands")
+      .select("suspended_at")
+      .eq("id", body.brand_id)
+      .maybeSingle();
+
+    if (brandError) throw brandError;
+
+    if (brand?.suspended_at) {
+      return res.status(403).json({ error: "BRAND_SUSPENDED" });
+    }
+
     // Explicit fields prevent caller-controlled ownership or chain status.
     const payload = {
       id: body.id,
@@ -831,7 +996,15 @@ router.post("/editions", requireAuth, async (req, res) => {
       embroidery: body.embroidery?.trim() || "",
       is_active: false,
       chain_status: "pending",
+      allows_delivery: delivery.allows_delivery ?? false,
+      // A fee only applies while delivery is offered.
+      delivery_fee_usd: delivery.allows_delivery
+        ? (delivery.delivery_fee_usd ?? 0)
+        : 0,
+      delivery_notes: delivery.delivery_notes ?? "",
     };
+
+    if (socialLinks !== undefined) payload.social_links = socialLinks;
 
     const { data, error } = await supabase
       .from("editions")
@@ -1046,6 +1219,8 @@ router.patch(
         ...Object.keys(textLimits),
         "price_usd",
         "max_supply",
+        "social_links",
+        ...DELIVERY_FIELDS,
       ]);
 
       const unsupportedFields = Object.keys(body).filter(
@@ -1109,6 +1284,25 @@ router.patch(
         }
 
         changes.max_supply = body.max_supply;
+      }
+
+      if (Object.hasOwn(body, "social_links")) {
+        try {
+          changes.social_links = normalizeSocialLinks(body.social_links);
+        } catch {
+          return res.status(400).json({ error: "INVALID_SOCIAL_LINKS" });
+        }
+      }
+
+      try {
+        Object.assign(changes, normalizeDelivery(body));
+      } catch (validationError) {
+        if (validationError.message !== "INVALID_FIELD") throw validationError;
+
+        return res.status(400).json({
+          error: "INVALID_FIELD",
+          field: validationError.field,
+        });
       }
 
       const { data, error } = await supabase.rpc("update_edition_draft", {
