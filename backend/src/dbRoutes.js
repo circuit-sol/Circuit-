@@ -6,7 +6,9 @@ const { createClient } = require("@supabase/supabase-js");
 const createEditionImageRoutes = require("./editionImageRoutes");
 const createBatchRoutes = require("./batchRoutes");
 const createChainRoutes = require("./chain/routes");
+const { PublicKey } = require("@solana/web3.js");
 const { normalizeSocialLinks } = require("./editionSocial");
+const { DELIVERY_FIELDS, normalizeDelivery } = require("./editionDelivery");
 
 if (!process.env.SUPABASE_URL)
   throw new Error("SUPABASE_URL is not set in environment");
@@ -150,7 +152,6 @@ router.post("/db/orders", async (req, res) => {
     const payload = { email, drop_id, tx_signature, escrow_pda, amount_usd };
     if (req.body.size !== undefined) payload.size = req.body.size;
     if (req.body.quantity !== undefined) payload.quantity = req.body.quantity;
-    if (req.body.garment_serial !== undefined) payload.garment_serial = req.body.garment_serial;
 
     const { data, error } = await supabase
       .from("orders")
@@ -402,7 +403,8 @@ router.get("/brands/me", requireAuth, async (req, res) => {
           id,
           name,
           slug,
-          payment_wallet_address
+          payment_wallet_address,
+          suspended_at
         )
       `,
       )
@@ -528,112 +530,130 @@ router.post("/brands", requireAuth, async (req, res) => {
   }
 });
 
-// PATCH /api/brands/:id — update brand name or payout wallet for an authorized owner/editor
-router.patch("/brands/:id", requireAuth, async (req, res) => {
-  res.set("Cache-Control", "no-store");
+// PATCH /api/brands/:id — owner updates brand name and/or payment wallet.
+// Batches already reserved for chain initialization keep the payment wallet that
+// was snapshotted into their chain_terms; only future batches use the new one.
+router.patch(
+  "/brands/:id",
+  requireAuth,
+  requireCurrentAccount,
+  async (req, res) => {
+    res.set("Cache-Control", "no-store");
 
-  try {
-    const brandId = req.params.id;
-    const uuidPattern =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidPattern.test(brandId)) {
-      return res.status(400).json({ error: "INVALID_BRAND_ID" });
-    }
+    try {
+      const { id } = req.params;
+      const body = req.body;
 
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id, wallet_address")
-      .eq("id", req.auth.userId)
-      .maybeSingle();
+      if (
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          id,
+        )
+      ) {
+        return res.status(400).json({ error: "INVALID_BRAND_ID" });
+      }
 
-    if (userError) throw userError;
+      if (
+        !body ||
+        typeof body !== "object" ||
+        Array.isArray(body) ||
+        Object.keys(body).length === 0
+      ) {
+        return res.status(400).json({ error: "INVALID_BRAND_CHANGES" });
+      }
 
-    if (!user || user.wallet_address !== req.auth.walletAddress) {
-      return res.status(401).json({
-        error: "INVALID_OR_EXPIRED_SESSION",
-      });
-    }
+      const allowedFields = ["name", "payment_wallet_address"];
+      const unsupportedFields = Object.keys(body).filter(
+        (key) => !allowedFields.includes(key),
+      );
 
-    const { data: membership, error: membershipError } = await supabase
-      .from("brand_memberships")
-      .select("role")
-      .eq("brand_id", brandId)
-      .eq("user_id", req.auth.userId)
-      .maybeSingle();
-
-    if (membershipError) throw membershipError;
-
-    if (!membership || !["owner", "editor"].includes(membership.role)) {
-      return res.status(403).json({ error: "BRAND_ACCESS_DENIED" });
-    }
-
-    const body = req.body || {};
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return res.status(400).json({ error: "INVALID_REQUEST_BODY" });
-    }
-
-    const allowedFields = new Set(["name", "payment_wallet_address"]);
-    const unsupported = Object.keys(body).filter((k) => !allowedFields.has(k));
-    if (unsupported.length) {
-      return res.status(400).json({
-        error: "UNSUPPORTED_FIELDS",
-        fields: unsupported,
-      });
-    }
-
-    const updates = {};
-    if (Object.hasOwn(body, "name")) {
-      const name = typeof body.name === "string" ? body.name.trim() : "";
-      if (name.length < 1 || name.length > 120) {
+      if (unsupportedFields.length) {
         return res.status(400).json({
-          error: "INVALID_BRAND_NAME",
-          message: "Brand name must be between 1 and 120 characters.",
+          error: "UNSUPPORTED_FIELDS",
+          fields: unsupportedFields,
         });
       }
-      updates.name = name;
-    }
 
-    if (Object.hasOwn(body, "payment_wallet_address")) {
-      const paymentWallet =
-        typeof body.payment_wallet_address === "string"
-          ? body.payment_wallet_address.trim()
-          : "";
-      if (!paymentWallet || paymentWallet.length < 32 || paymentWallet.length > 44) {
-        return res.status(400).json({
-          error: "INVALID_PAYMENT_WALLET",
-          message: "Valid Solana payment wallet address required.",
-        });
+      const changes = {};
+
+      if (Object.hasOwn(body, "name")) {
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+
+        if (
+          !name ||
+          [...name].length > 120 ||
+          /[\u0000-\u001f\u007f]/.test(name)
+        ) {
+          return res.status(400).json({ error: "INVALID_BRAND_NAME" });
+        }
+
+        changes.name = name;
       }
-      updates.payment_wallet_address = paymentWallet;
+
+      if (Object.hasOwn(body, "payment_wallet_address")) {
+        const wallet =
+          typeof body.payment_wallet_address === "string"
+            ? body.payment_wallet_address.trim()
+            : "";
+        let valid = false;
+
+        try {
+          // Round-trip so only canonical base58 Solana addresses pass.
+          valid = new PublicKey(wallet).toBase58() === wallet;
+        } catch {
+          valid = false;
+        }
+
+        if (!valid) {
+          return res.status(400).json({ error: "INVALID_PAYMENT_WALLET" });
+        }
+
+        changes.payment_wallet_address = wallet;
+      }
+
+      // Only brand owners may change the brand's name or where it is paid.
+      const { data: membership, error: membershipError } = await supabase
+        .from("brand_memberships")
+        .select("role")
+        .eq("brand_id", id.toLowerCase())
+        .eq("user_id", req.auth.userId)
+        .maybeSingle();
+
+      if (membershipError) throw membershipError;
+
+      if (!membership || membership.role !== "owner") {
+        return res.status(403).json({ error: "BRAND_ACCESS_DENIED" });
+      }
+
+      const { data: current, error: currentError } = await supabase
+        .from("brands")
+        .select("suspended_at")
+        .eq("id", id.toLowerCase())
+        .maybeSingle();
+
+      if (currentError) throw currentError;
+      if (!current) return res.status(404).json({ error: "BRAND_NOT_FOUND" });
+      if (current.suspended_at) {
+        return res.status(403).json({ error: "BRAND_SUSPENDED" });
+      }
+
+      const { data: brand, error } = await supabase
+        .from("brands")
+        .update(changes)
+        .eq("id", id.toLowerCase())
+        .select("id, name, slug, payment_wallet_address, created_at")
+        .maybeSingle();
+
+      if (error) throw error;
+      if (!brand) return res.status(404).json({ error: "BRAND_NOT_FOUND" });
+
+      return res.json({ brand: { ...brand, role: membership.role } });
+    } catch (error) {
+      console.error("Update brand failed:", error.message);
+
+      return res.status(500).json({ error: "BRAND_UPDATE_FAILED" });
     }
-
-    if (Object.keys(updates).length === 0) {
-      return res.status(400).json({ error: "NO_UPDATES_PROVIDED" });
-    }
-
-    const { data: brand, error: updateError } = await supabase
-      .from("brands")
-      .update(updates)
-      .eq("id", brandId)
-      .select("id, name, slug, payment_wallet_address, created_at")
-      .single();
-
-    if (updateError) throw updateError;
-
-    return res.json({
-      brand: {
-        ...brand,
-        role: membership.role,
-      },
-    });
-  } catch (error) {
-    console.error("Update brand failed:", error.message);
-    return res.status(500).json({
-      error: "BRAND_UPDATE_FAILED",
-      message: error.message,
-    });
-  }
-});
+  },
+);
 
 // ── BRANDS END ──────────────────────────────────────────────────────────────────
 
@@ -819,6 +839,7 @@ router.post("/editions", requireAuth, async (req, res) => {
       "headpiece",
       "embroidery",
       "social_links",
+      ...DELIVERY_FIELDS,
     ]);
 
     const unsupportedFields = Object.keys(body).filter(
@@ -898,6 +919,27 @@ router.post("/editions", requireAuth, async (req, res) => {
       }
     }
 
+    let delivery;
+    try {
+      delivery = normalizeDelivery(body);
+    } catch (validationError) {
+      if (validationError.message !== "INVALID_FIELD") throw validationError;
+
+      return res.status(400).json({
+        error: "INVALID_FIELD",
+        field: validationError.field,
+      });
+    }
+
+    let socialLinks;
+    if (body.social_links !== undefined) {
+      try {
+        socialLinks = normalizeSocialLinks(body.social_links);
+      } catch {
+        return res.status(400).json({ error: "INVALID_SOCIAL_LINKS" });
+      }
+    }
+
     // Reject a token whose wallet no longer matches the account.
     const { data: user, error: userError } = await supabase
       .from("users")
@@ -927,13 +969,17 @@ router.post("/editions", requireAuth, async (req, res) => {
       return res.status(403).json({ error: "BRAND_ACCESS_DENIED" });
     }
 
-    let socialLinks = undefined;
-    if (body.social_links !== undefined) {
-      try {
-        socialLinks = normalizeSocialLinks(body.social_links);
-      } catch (err) {
-        return res.status(400).json({ error: "INVALID_SOCIAL_LINKS" });
-      }
+    // A brand suspended by an admin cannot create new editions.
+    const { data: brand, error: brandError } = await supabase
+      .from("brands")
+      .select("suspended_at")
+      .eq("id", body.brand_id)
+      .maybeSingle();
+
+    if (brandError) throw brandError;
+
+    if (brand?.suspended_at) {
+      return res.status(403).json({ error: "BRAND_SUSPENDED" });
     }
 
     // Explicit fields prevent caller-controlled ownership or chain status.
@@ -950,8 +996,15 @@ router.post("/editions", requireAuth, async (req, res) => {
       embroidery: body.embroidery?.trim() || "",
       is_active: false,
       chain_status: "pending",
-      ...(socialLinks ? { social_links: socialLinks } : {}),
+      allows_delivery: delivery.allows_delivery ?? false,
+      // A fee only applies while delivery is offered.
+      delivery_fee_usd: delivery.allows_delivery
+        ? (delivery.delivery_fee_usd ?? 0)
+        : 0,
+      delivery_notes: delivery.delivery_notes ?? "",
     };
+
+    if (socialLinks !== undefined) payload.social_links = socialLinks;
 
     const { data, error } = await supabase
       .from("editions")
@@ -1167,6 +1220,7 @@ router.patch(
         "price_usd",
         "max_supply",
         "social_links",
+        ...DELIVERY_FIELDS,
       ]);
 
       const unsupportedFields = Object.keys(body).filter(
@@ -1197,14 +1251,6 @@ router.patch(
         }
 
         changes[field] = body[field].trim();
-      }
-
-      if (Object.hasOwn(body, "social_links")) {
-        try {
-          changes.social_links = normalizeSocialLinks(body.social_links);
-        } catch (err) {
-          return res.status(400).json({ error: "INVALID_SOCIAL_LINKS" });
-        }
       }
 
       if (Object.hasOwn(body, "price_usd")) {
@@ -1238,6 +1284,25 @@ router.patch(
         }
 
         changes.max_supply = body.max_supply;
+      }
+
+      if (Object.hasOwn(body, "social_links")) {
+        try {
+          changes.social_links = normalizeSocialLinks(body.social_links);
+        } catch {
+          return res.status(400).json({ error: "INVALID_SOCIAL_LINKS" });
+        }
+      }
+
+      try {
+        Object.assign(changes, normalizeDelivery(body));
+      } catch (validationError) {
+        if (validationError.message !== "INVALID_FIELD") throw validationError;
+
+        return res.status(400).json({
+          error: "INVALID_FIELD",
+          field: validationError.field,
+        });
       }
 
       const { data, error } = await supabase.rpc("update_edition_draft", {

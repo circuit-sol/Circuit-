@@ -5,6 +5,9 @@ const { requireAuth }=require('../sessionAuth');
 const { ChainService,ensure,uuid,pub,pricing,exactBody,iso }=require('./service');
 const { uuidBytes }=require('./batch-wire.cjs');
 const ADMIN_ACTIONS=['freeze','unfreeze','refund','seller_payment','redirect'];
+const REPORT_STATUSES=['open','under_review','resolved','dismissed'];
+const FULFILLMENT_STATUSES=['pending','in_production','ready_for_collection','fulfilled'];
+const OVERVIEW_LIMIT=500;
 const sqlStatus={INVALID_OR_EXPIRED_SESSION:401,BRAND_ACCESS_DENIED:403,BATCH_NOT_FOUND:404};
 module.exports=function createChainRoutes(db,options={}) {
   const router=express.Router();
@@ -33,6 +36,10 @@ module.exports=function createChainRoutes(db,options={}) {
   async function admin(auth) {
     const cfg=(await chain.read(chain.drops,'circuitConfig',chain.config)).data;
     ensure(cfg.adminAuthority.equals(pub(auth.walletAddress)),'ADMIN_ACCESS_DENIED',403);
+  }
+  async function brandActive(brandId) {
+    const brand=await result(db.from('brands').select('suspended_at').eq('id',brandId).maybeSingle());
+    ensure(brand&&!brand.suspended_at,'BRAND_SUSPENDED',403);
   }
   async function ownOrder(id,auth) {
     const order=await result(db.from('chain_orders').select('*').eq('id',uuid(id)).eq('user_id',auth.userId).maybeSingle());
@@ -85,12 +92,6 @@ module.exports=function createChainRoutes(db,options={}) {
     await result(db.from('chain_intents').select('id').limit(1));
     res.json({status:'ready',...await chain.readiness()});
   }));
-  router.get('/batches/:id/stats',run(async(req,res)=>{
-    const batchId=uuid(req.params.id);
-    const data=await rpc('circuit_batch_stats',{p_batch_id:batchId});
-    ensure(data,'BATCH_NOT_FOUND',404);
-    res.json({stats:data});
-  }));
   router.use(requireAuth);
   router.use(async(req,res,next)=>{
     try {
@@ -106,8 +107,8 @@ module.exports=function createChainRoutes(db,options={}) {
     await chain.readiness();
     // Validate the payment key before reserving/locking the draft.
     const before=await batch(req.params.id);await managed(before,req.auth);
-    const brand=await result(db.from('brands').select('payment_wallet_address').eq('id',before.edition.brand_id).maybeSingle());
-    ensure(brand,'BRAND_NOT_FOUND',404);
+    const brand=await result(db.from('brands').select('payment_wallet_address,suspended_at').eq('id',before.edition.brand_id).single());
+    ensure(!brand.suspended_at,'BRAND_SUSPENDED',403);
     pub(brand.payment_wallet_address);
     const row=await rpc('reserve_chain_batch',{p_user_id:req.auth.userId,p_wallet:req.auth.walletAddress,
       p_batch_id:uuid(req.params.id),p_revision:req.body.expected_revision,p_pricing:pricing(req.body)});
@@ -121,6 +122,7 @@ module.exports=function createChainRoutes(db,options={}) {
     exactBody(req.body,['order_id','quantity','size','pickup_location_id']);
     const row=await batch(req.params.id);
     ensure(row&&row.is_active&&row.chain_status==='initialized','BATCH_NOT_AVAILABLE',404);
+    await brandActive(row.edition.brand_id);
     const orderId=uuid(req.body.order_id);
     const choice={pickup_location_id:uuid(req.body.pickup_location_id),quantity:req.body.quantity,size:req.body.size??null};
     const paid=await result(db.from('chain_orders').select('id').eq('id',orderId).maybeSingle());
@@ -214,14 +216,68 @@ module.exports=function createChainRoutes(db,options={}) {
   }));
   router.get('/admin/overview',run(async(req,res)=>{
     await admin(req.auth);
-    const [brands,editions,batches,orders,reports]=await Promise.all([
-      result(db.from('brands').select('id,name,slug,payment_wallet_address,created_at').order('created_at',{ascending:false}).limit(200)),
-      result(db.from('editions').select('*').order('created_at',{ascending:false}).limit(200)),
-      result(db.from('batches').select('*').order('created_at',{ascending:false}).limit(500)),
-      result(db.from('chain_orders').select('*').order('created_at',{ascending:false}).limit(500)),
-      result(db.from('chain_reports').select('*').order('created_at',{ascending:false}).limit(200)),
+    const recent=(table,columns)=>result(db.from(table).select(columns).order('created_at',{ascending:false}).limit(OVERVIEW_LIMIT));
+    const [brands,editions,batches,orders,reports,fulfillment]=await Promise.all([
+      recent('brands','id,name,slug,payment_wallet_address,suspended_at,suspension_reason,suspended_by,created_at'),
+      recent('editions','id,brand_id,name,price_usd,max_supply,is_active,published,chain_status,allows_delivery,delivery_fee_usd,delivery_notes,social_links,created_at,updated_at'),
+      recent('batches','id,edition_id,name,opens_at,closes_at,production_starts_at,release_at,chain_status,chain_batch_address,chain_vault_address,is_active,revision,created_at'),
+      recent('chain_orders','*'),
+      recent('chain_reports','*'),
+      result(db.from('edition_fulfillment').select('*')),
     ]);
-    res.json({brands,editions,batches,orders,reports});
+    const byEdition=new Map((fulfillment||[]).map(f=>[f.edition_id,f]));
+    res.json({
+      brands,
+      editions:editions.map(e=>{const f=byEdition.get(e.id);
+        return {...e,fulfillment_status:f?f.status:'pending',fulfillment_note:f?f.note:'',fulfillment_updated_at:f?f.updated_at:null};}),
+      batches,orders,reports,
+      limit_per_list:OVERVIEW_LIMIT,
+      truncated:{brands:brands.length>=OVERVIEW_LIMIT,editions:editions.length>=OVERVIEW_LIMIT,
+        batches:batches.length>=OVERVIEW_LIMIT,orders:orders.length>=OVERVIEW_LIMIT,reports:reports.length>=OVERVIEW_LIMIT},
+    });
+  }));
+  // :id is the report's key, which is the disputed order's id.
+  router.patch('/admin/reports/:id',run(async(req,res)=>{
+    await admin(req.auth);
+    exactBody(req.body,['status','admin_note']);
+    ensure(REPORT_STATUSES.includes(req.body.status),'INVALID_REPORT_STATUS',400);
+    const changes={status:req.body.status,updated_by:req.auth.userId,updated_at:new Date().toISOString(),
+      resolved_at:['resolved','dismissed'].includes(req.body.status)?new Date().toISOString():null};
+    if(req.body.admin_note!==undefined) {
+      ensure(req.body.admin_note===null||(typeof req.body.admin_note==='string'&&req.body.admin_note.length<=2000),'INVALID_ADMIN_NOTE',400);
+      changes.admin_note=req.body.admin_note===null?null:req.body.admin_note.trim()||null;
+    }
+    const report=await result(db.from('chain_reports').update(changes).eq('order_id',uuid(req.params.id)).select('*').maybeSingle());
+    ensure(report,'REPORT_NOT_FOUND',404);
+    res.json({report});
+  }));
+  router.patch('/admin/brands/:id/suspension',run(async(req,res)=>{
+    await admin(req.auth);
+    exactBody(req.body,['suspended','reason']);
+    ensure(typeof req.body.suspended==='boolean','INVALID_SUSPENDED',400);
+    ensure(req.body.reason===undefined||req.body.reason===null||(typeof req.body.reason==='string'&&req.body.reason.length<=2000),'INVALID_REASON',400);
+    const changes=req.body.suspended
+      ?{suspended_at:new Date().toISOString(),suspension_reason:(req.body.reason||'').trim()||null,suspended_by:req.auth.userId}
+      :{suspended_at:null,suspension_reason:null,suspended_by:null};
+    const brand=await result(db.from('brands').update(changes).eq('id',uuid(req.params.id))
+      .select('id,name,slug,payment_wallet_address,suspended_at,suspension_reason,suspended_by').maybeSingle());
+    ensure(brand,'BRAND_NOT_FOUND',404);
+    res.json({brand});
+  }));
+  // A collection is an edition. No fulfillment row yet means 'pending'.
+  router.patch('/admin/editions/:id/fulfillment',run(async(req,res)=>{
+    await admin(req.auth);
+    exactBody(req.body,['status','note']);
+    ensure(FULFILLMENT_STATUSES.includes(req.body.status),'INVALID_FULFILLMENT_STATUS',400);
+    ensure(req.body.note===undefined||(typeof req.body.note==='string'&&req.body.note.length<=2000),'INVALID_NOTE',400);
+    const id=req.params.id;
+    ensure(typeof id==='string'&&/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)&&Buffer.byteLength(id,'utf8')<=32,'INVALID_EDITION_ID',400);
+    const edition=await result(db.from('editions').select('id').eq('id',id).maybeSingle());
+    ensure(edition,'EDITION_NOT_FOUND',404);
+    const row={edition_id:id,status:req.body.status,updated_by:req.auth.userId,updated_at:new Date().toISOString()};
+    if(req.body.note!==undefined) row.note=req.body.note.trim();
+    const fulfillment=await result(db.from('edition_fulfillment').upsert(row,{onConflict:'edition_id'}).select('*').single());
+    res.json({fulfillment});
   }));
   router.get('/batches/:id/orders',run(async(req,res)=>{
     const row=await batch(req.params.id);await managed(row,req.auth);
