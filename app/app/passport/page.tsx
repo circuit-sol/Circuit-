@@ -41,6 +41,8 @@ function PassportContent() {
   const [confirmingReceipt, setConfirmingReceipt] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelStep, setCancelStep] = useState<'idle' | 'prepare' | 'sign' | 'submit' | 'confirm'>('idle');
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportCategory, setReportCategory] = useState<'Delayed delivery' | 'Wrong size' | 'Other'>('Delayed delivery');
   const [reportMessage, setReportMessage] = useState('');
@@ -187,19 +189,23 @@ function PassportContent() {
       showToast('Window Closed', 'The 24-hour cancellation window has expired for this order.');
       return;
     }
+    setCancelError(null);
+    setCancelStep('idle');
     setShowCancelModal(true);
   };
 
   const handleConfirmCancelOrder = async () => {
     if (!order) return;
     if (!signTransaction) {
+      setCancelError('Please connect your Phantom wallet to sign the instant refund transaction.');
       showToast('Wallet Required', 'Please connect your Phantom wallet to sign the instant refund.');
       triggerConnect();
       return;
     }
     setIsCancelling(true);
+    setCancelError(null);
     try {
-      await executeVerifiedCancel(order.id, signTransaction);
+      await executeVerifiedCancel(order.id, signTransaction, (step) => setCancelStep(step));
 
       const refundedLamports = order.amount_lamports || '0';
       setOrder((prev: any) => ({
@@ -252,15 +258,19 @@ function PassportContent() {
         showToast('Session Expired', 'Please sign in again to cancel your order.');
         setIsSignInOpen(true);
       } else if (/reject|cancel|denied/i.test(rawMsg)) {
+        setCancelError('You cancelled the signature request in Phantom. Your order is still active.');
         showToast('Signature Cancelled', 'Cancellation was not submitted. Your order is still active.');
       } else if (rawMsg.includes('CANCELLATION_UNAVAILABLE')) {
         setShowCancelModal(false);
         showToast('Window Closed', 'The 24-hour cancellation window has expired on-chain.');
       } else {
-        showToast('✗ Cancellation Failed', parseError(err) || 'Unable to process cancellation. Please try again.');
+        const detail = parseError(err) || rawMsg || 'Unable to process cancellation. Please try again.';
+        setCancelError(detail);
+        showToast('✗ Cancellation Failed', detail);
       }
     } finally {
       setIsCancelling(false);
+      setCancelStep('idle');
     }
   };
 
@@ -336,9 +346,9 @@ function PassportContent() {
           if (!ord) return;
           const sig = (ord.purchase_signature || ord.tx_signature || ord.signature || '').trim().toLowerCase();
           const id = (ord.id || '').trim().toLowerCase();
-          const escrow = (ord.order_address || ord.vault_address || ord.escrow_pda || '').trim().toLowerCase();
+          const escrow = (ord.order_address || ord.escrow_pda || '').trim().toLowerCase();
 
-          // Check if we already registered this order by signature, id, or escrow
+          // Check if we already registered this order by signature, id, or unique order PDA
           const isKnown = (sig && seenSignatures.has(sig)) ||
                           (id && seenIds.has(id)) ||
                           (escrow && seenEscrows.has(escrow));
@@ -348,7 +358,7 @@ function PassportContent() {
             const existing = rawOrders.find((existingOrd) => {
               const eSig = (existingOrd.purchase_signature || existingOrd.tx_signature || existingOrd.signature || '').trim().toLowerCase();
               const eId = (existingOrd.id || '').trim().toLowerCase();
-              const eEscrow = (existingOrd.order_address || existingOrd.vault_address || existingOrd.escrow_pda || '').trim().toLowerCase();
+              const eEscrow = (existingOrd.order_address || existingOrd.escrow_pda || '').trim().toLowerCase();
               return (sig && eSig && sig === eSig) ||
                      (id && eId && id === eId) ||
                      (escrow && eEscrow && escrow === eEscrow);
@@ -1548,6 +1558,12 @@ function PassportContent() {
               Cancelling signs an on-chain refund from the batch escrow vault directly back to your wallet and releases your reserved unit back to the drop. This action cannot be undone.
             </p>
 
+            {cancelError && (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300 leading-relaxed">
+                {cancelError}
+              </div>
+            )}
+
             <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
               <button
                 type="button"
@@ -1563,7 +1579,15 @@ function PassportContent() {
                 onClick={handleConfirmCancelOrder}
                 className="flex-1 py-3 px-4 rounded-xl bg-amber-400 text-black text-xs font-bold hover:bg-amber-300 transition-colors disabled:opacity-50"
               >
-                {isCancelling ? 'Refunding on Solana...' : 'Confirm & Refund'}
+                {isCancelling
+                  ? cancelStep === 'prepare'
+                    ? 'Preparing refund...'
+                    : cancelStep === 'sign'
+                    ? 'Confirm in Phantom...'
+                    : cancelStep === 'submit'
+                    ? 'Submitting to Solana...'
+                    : 'Finalizing refund...'
+                  : 'Confirm & Refund'}
               </button>
             </div>
           </div>

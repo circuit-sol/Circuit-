@@ -427,17 +427,25 @@ export async function executeVerifiedPurchase(
  */
 export async function executeVerifiedCancel(
   orderId: string,
-  signTransaction: (tx: Transaction) => Promise<Transaction>
+  signTransaction: (tx: Transaction) => Promise<Transaction>,
+  onStepChange?: (step: 'prepare' | 'sign' | 'submit' | 'confirm') => void
 ) {
+  onStepChange?.('prepare');
   const intent = await backendApi.prepareOrderCancel(orderId);
+
+  onStepChange?.('sign');
   const tx = Transaction.from(Buffer.from(intent.transaction_base64, 'base64'));
   const signedTx = await signTransaction(tx);
   const signedBase64 = Buffer.from(signedTx.serialize({ requireAllSignatures: false })).toString('base64');
+
+  onStepChange?.('submit');
   const submitRes = await backendApi.submitChainIntent(intent.intent_id, signedBase64);
   const signature = submitRes.signature;
 
+  onStepChange?.('confirm');
   let retries = 0;
-  while (retries < 15) {
+  const maxRetries = 25;
+  while (retries < maxRetries) {
     try {
       const confirmRes = await backendApi.confirmChainIntent(intent.intent_id, signature);
       if (confirmRes.status === 'confirmed') {
@@ -448,18 +456,26 @@ export async function executeVerifiedCancel(
         };
       }
       retries++;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await new Promise((resolve) => setTimeout(resolve, 2500));
     } catch (err: any) {
       const status = err?.status;
-      // Do not retry auth or terminal client errors
-      if (status === 400 || status === 401 || status === 403 || status === 404 || retries >= 14) {
+      // Retry while Solana Devnet finalizes the transaction (HTTP 202 / retry_after_seconds)
+      if (status === 202 || err?.retry_after_seconds || err?.error === 'TRANSACTION_NOT_FINALIZED' || err?.error === 'CHAIN_ACCOUNT_NOT_FINALIZED') {
+        if (retries >= maxRetries - 1) throw err;
+        const delay = Math.max(2000, (Number(err?.retry_after_seconds) || 3) * 1000);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        retries++;
+        continue;
+      }
+      // Do not retry auth or terminal 4xx client errors
+      if (status === 400 || status === 401 || status === 403 || status === 404 || retries >= maxRetries - 1) {
         throw err;
       }
       retries++;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await new Promise((resolve) => setTimeout(resolve, 2500));
     }
   }
-  throw new Error('Cancellation confirmation timed out. Please refresh your passport to verify refund status.');
+  throw new Error('Cancellation confirmation timed out while waiting for Solana finalization. Please refresh your passport to verify refund status.');
 }
 
 /**
