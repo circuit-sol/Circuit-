@@ -274,10 +274,19 @@ function DropPageContent() {
       }
     };
 
+    const onFocus = () => syncStock();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncStock();
+    };
+
     syncStock();
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
     const interval = setInterval(syncStock, 15000);
     return () => {
       active = false;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
       clearInterval(interval);
     };
   }, [vaultKeyList]);

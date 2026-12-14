@@ -440,13 +440,26 @@ export async function executeVerifiedCancel(
   while (retries < 15) {
     try {
       const confirmRes = await backendApi.confirmChainIntent(intent.intent_id, signature);
-      if (confirmRes.status === 'confirmed') return confirmRes;
-    } catch (err: unknown) {
-      if (retries >= 14) throw err;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      if (confirmRes.status === 'confirmed') {
+        return {
+          ...confirmRes,
+          signature,
+          solscanUrl: solscanTxUrl(signature),
+        };
+      }
       retries++;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    } catch (err: any) {
+      const status = err?.status;
+      // Do not retry auth or terminal client errors
+      if (status === 400 || status === 401 || status === 403 || status === 404 || retries >= 14) {
+        throw err;
+      }
+      retries++;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
     }
   }
+  throw new Error('Cancellation confirmation timed out. Please refresh your passport to verify refund status.');
 }
 
 /**

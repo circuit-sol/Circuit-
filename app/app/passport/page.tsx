@@ -7,7 +7,7 @@ import { useWallet } from '@solana/wallet-adapter-react';
 import { getEditionById, getUserOrders, updateOrderStatusLifecycle } from '@/lib/db';
 import { useAuth } from '@/lib/auth-context';
 import * as backendApi from '@/lib/backendApi';
-import { executeVerifiedCancel } from '@/lib/solana-service';
+import { executeVerifiedCancel, parseError } from '@/lib/solana-service';
 import { solscanTxUrl, solanaExplorerTxUrl, solanaExplorerAccountUrl, formatSerialNumber, resolveUniqueOrderSerials, truncateAddress } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import Image from 'next/image';
@@ -40,6 +40,7 @@ function PassportContent() {
   const [showQR, setShowQR] = useState(false);
   const [confirmingReceipt, setConfirmingReceipt] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportCategory, setReportCategory] = useState<'Delayed delivery' | 'Wrong size' | 'Other'>('Delayed delivery');
   const [reportMessage, setReportMessage] = useState('');
@@ -56,7 +57,7 @@ function PassportContent() {
   const [savedRating, setSavedRating] = useState<number | null>(null);
   const [isSignInOpen, setIsSignInOpen] = useState(false);
   const [cancelCountdown, setCancelCountdown] = useState<{ hours: number; minutes: number; seconds: number; isExpired: boolean } | null>(null);
-  const { user, isSignedIn } = useAuth();
+  const { user, isSignedIn, triggerConnect } = useAuth();
   const { signTransaction } = useWallet();
 
   // Load existing rating for active order
@@ -175,18 +176,89 @@ function PassportContent() {
     }
   };
 
-  const handleCancelOrder = async () => {
-    if (!order || !signTransaction) return;
-    if (!confirm('Are you sure you want to cancel this order? 100% of your deposit will be refunded to your wallet.')) return;
+  const handleCancelOrder = () => {
+    if (!order) return;
+    if (!isSignedIn) {
+      showToast('Sign In Required', 'Please sign in to cancel your order.');
+      setIsSignInOpen(true);
+      return;
+    }
+    if (cancelCountdown?.isExpired) {
+      showToast('Window Closed', 'The 24-hour cancellation window has expired for this order.');
+      return;
+    }
+    setShowCancelModal(true);
+  };
+
+  const handleConfirmCancelOrder = async () => {
+    if (!order) return;
+    if (!signTransaction) {
+      showToast('Wallet Required', 'Please connect your Phantom wallet to sign the instant refund.');
+      triggerConnect();
+      return;
+    }
     setIsCancelling(true);
     try {
       await executeVerifiedCancel(order.id, signTransaction);
-      setOrder((prev: any) => ({ ...prev, cancelled: true, status: 'cancelled' }));
-      setWardrobe((prev) => prev.map((w) => w.id === order.id ? { ...w, status: 'cancelled', order: { ...w.order, cancelled: true, status: 'cancelled' } } : w));
-      showToast('✓ Order Cancelled', 'Refund returned to your wallet on Solana devnet.');
-    } catch (err) {
-      console.error(err);
-      showToast('✗ Cancellation Failed', 'Unable to cancel. The 24-hour window may have expired.');
+
+      const refundedLamports = order.amount_lamports || '0';
+      setOrder((prev: any) => ({
+        ...prev,
+        cancelled: true,
+        status: 'cancelled',
+        refunded_lamports: refundedLamports,
+      }));
+      setWardrobe((prev) =>
+        prev.map((w) =>
+          w.id === order.id
+            ? {
+                ...w,
+                status: 'cancelled',
+                order: { ...w.order, cancelled: true, status: 'cancelled', refunded_lamports: refundedLamports },
+              }
+            : w
+        )
+      );
+
+      // Keep local order cache consistent so cancelled units never show as active
+      if (typeof window !== 'undefined') {
+        try {
+          const cached = JSON.parse(localStorage.getItem('circuit_orders') || '[]');
+          if (Array.isArray(cached)) {
+            const updated = cached.map((o: any) =>
+              o.id === order.id ? { ...o, cancelled: true, status: 'cancelled', refunded_lamports: refundedLamports } : o
+            );
+            localStorage.setItem('circuit_orders', JSON.stringify(updated));
+          }
+        } catch (_) {}
+      }
+
+      setShowCancelModal(false);
+      const freedQty = Number(order.quantity) || 1;
+      showToast(
+        '✓ Order Cancelled',
+        `100% refund returned to your wallet. ${freedQty} unit${freedQty === 1 ? '' : 's'} released back to the drop.`
+      );
+    } catch (err: any) {
+      console.error('Order cancellation failed:', err);
+      const rawMsg = String(err?.message || err?.error || '');
+      if (
+        err?.status === 401 ||
+        rawMsg.includes('INVALID_OR_EXPIRED_SESSION') ||
+        rawMsg.includes('SESSION_EXPIRED') ||
+        rawMsg.includes('UNAUTHORIZED')
+      ) {
+        setShowCancelModal(false);
+        showToast('Session Expired', 'Please sign in again to cancel your order.');
+        setIsSignInOpen(true);
+      } else if (/reject|cancel|denied/i.test(rawMsg)) {
+        showToast('Signature Cancelled', 'Cancellation was not submitted. Your order is still active.');
+      } else if (rawMsg.includes('CANCELLATION_UNAVAILABLE')) {
+        setShowCancelModal(false);
+        showToast('Window Closed', 'The 24-hour cancellation window has expired on-chain.');
+      } else {
+        showToast('✗ Cancellation Failed', parseError(err) || 'Unable to process cancellation. Please try again.');
+      }
     } finally {
       setIsCancelling(false);
     }
@@ -1428,6 +1500,77 @@ function PassportContent() {
           </div>
         </div>
       </main>
+
+      {/* Cancel Order Confirmation Modal */}
+      {showCancelModal && order && (
+        <div
+          className="fixed inset-0 z-[2000] flex items-start sm:items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md overflow-y-auto animate-fade-in"
+          onClick={() => !isCancelling && setShowCancelModal(false)}
+        >
+          <div
+            className="w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto my-auto rounded-3xl border border-amber-500/30 bg-[#0b0b0c] p-6 sm:p-7 shadow-[0_30px_80px_rgba(0,0,0,0.85)] flex flex-col gap-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <span className="text-[0.65rem] font-mono font-bold uppercase tracking-[0.2em] text-amber-400 block mb-1">
+                  Instant Escrow Refund
+                </span>
+                <h3 className="text-lg font-bold text-white tracking-tight">Cancel this order?</h3>
+              </div>
+              <button
+                type="button"
+                disabled={isCancelling}
+                onClick={() => setShowCancelModal(false)}
+                className="w-8 h-8 rounded-full border border-white/10 text-white/60 hover:text-white hover:border-white/30 flex items-center justify-center text-sm shrink-0 disabled:opacity-40"
+                aria-label="Close cancel order dialog"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 flex flex-col gap-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#888]">Piece</span>
+                <span className="text-white font-semibold truncate">{edition?.name || order.edition_name || 'Circuit Edition'}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#888]">Units to Release</span>
+                <span className="text-white font-mono font-semibold">{Number(order.quantity) || 1} unit{(Number(order.quantity) || 1) === 1 ? '' : 's'}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#888]">Refund</span>
+                <span className="text-emerald-400 font-mono font-bold">100% to your wallet</span>
+              </div>
+            </div>
+
+            <p className="text-xs text-[#999] leading-relaxed">
+              Cancelling signs an on-chain refund from the batch escrow vault directly back to your wallet and releases your reserved unit back to the drop. This action cannot be undone.
+            </p>
+
+            <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isCancelling}
+                onClick={() => setShowCancelModal(false)}
+                className="flex-1 py-3 px-4 rounded-xl border border-white/15 text-xs font-semibold text-white/80 hover:text-white hover:border-white/30 transition-colors disabled:opacity-40"
+              >
+                Keep Order
+              </button>
+              <button
+                type="button"
+                disabled={isCancelling}
+                onClick={handleConfirmCancelOrder}
+                className="flex-1 py-3 px-4 rounded-xl bg-amber-400 text-black text-xs font-bold hover:bg-amber-300 transition-colors disabled:opacity-50"
+              >
+                {isCancelling ? 'Refunding on Solana...' : 'Confirm & Refund'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <SignInModal isOpen={isSignInOpen} onClose={() => setIsSignInOpen(false)} />
     </div>
   );
 }
