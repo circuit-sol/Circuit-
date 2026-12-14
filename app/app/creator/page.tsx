@@ -2784,8 +2784,8 @@ export default function CreatorStudioPage() {
         )}
         {/* Schedule Adjustment Modal */}
         {scheduleWarningModal.isOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-            <div className="card-glass p-6 sm:p-8 max-w-lg w-full rounded-3xl border-white/20 bg-[#0E0E0E]/95 shadow-2xl flex flex-col gap-5">
+          <div className="fixed inset-0 z-[2000] flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in overflow-y-auto">
+            <div className="card-glass p-5 sm:p-8 max-w-lg w-full rounded-3xl border-white/20 bg-[#0E0E0E]/95 shadow-2xl flex flex-col gap-5 my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] overflow-y-auto">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 text-lg">
                   ⏰
@@ -2831,10 +2831,10 @@ export default function CreatorStudioPage() {
 
         {/* Creator Account Registration & Editable Brand Profile Modal */}
         {brandModalMode && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in overflow-y-auto">
+          <div className="fixed inset-0 z-[2000] flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-fade-in overflow-y-auto">
             <form
               onSubmit={handleSaveBrandProfile}
-              className="card-glass p-6 sm:p-8 max-w-2xl w-full rounded-3xl border-white/20 bg-[#0E0E0E]/95 shadow-2xl flex flex-col gap-5 my-8"
+              className="card-glass p-5 sm:p-8 max-w-2xl w-full rounded-2xl sm:rounded-3xl border-white/20 bg-[#0E0E0E]/95 shadow-2xl flex flex-col gap-5 my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] overflow-y-auto"
             >
               <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
                 <div>

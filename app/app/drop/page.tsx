@@ -1624,8 +1624,8 @@ function DropPageContent() {
 
       {/* Fiat Checkout Legit Pending State Modal */}
       {showFiatModal && (
-        <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/85 backdrop-blur-md px-4 animate-fade-in">
-          <div className="card-glass w-full max-w-md p-7 md:p-9 border border-white/15 rounded-3xl shadow-[0_50px_100px_rgba(0,0,0,0.9)] relative animate-scale-in">
+        <div className="fixed inset-0 z-[2000] flex items-start sm:items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-4 animate-fade-in overflow-y-auto">
+          <div className="card-glass w-full max-w-md p-6 sm:p-8 border border-white/15 rounded-3xl shadow-[0_50px_100px_rgba(0,0,0,0.9)] relative animate-scale-in my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] overflow-y-auto">
             <button 
               onClick={() => setShowFiatModal(false)}
               className="absolute top-5 right-5 text-[#666] hover:text-white transition-colors p-2 text-sm"

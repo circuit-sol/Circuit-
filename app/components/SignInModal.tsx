@@ -99,20 +99,20 @@ export default function SignInModal({ isOpen, onClose, mode = 'signin' }: SignIn
 
   return (
     <div
-      className="fixed inset-0 z-[2000] flex items-center justify-center p-6"
+      className="fixed inset-0 z-[2000] flex items-start sm:items-center justify-center p-3 sm:p-6 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={showEmailView ? 'Email settings' : 'Sign in to Circuit'}
     >
       {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-black/80 backdrop-blur-[20px]"
+        className="fixed inset-0 bg-black/80 backdrop-blur-[20px]"
         onClick={!isAuthenticating ? onClose : undefined}
       />
 
       {/* Modal Card */}
       <div
-        className="relative card-glass max-w-[420px] w-full p-8 flex flex-col gap-6 max-h-[90vh] overflow-y-auto no-scrollbar border border-white/[0.12] shadow-[0_25px_60px_rgba(0,0,0,0.8)]"
+        className="relative card-glass max-w-[420px] w-full p-6 sm:p-8 flex flex-col gap-6 my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto no-scrollbar border border-white/[0.12] shadow-[0_25px_60px_rgba(0,0,0,0.8)]"
         style={{ animation: 'fadeIn 0.25s ease-out' }}
       >
         {/* Close Button — hidden while authenticating */}

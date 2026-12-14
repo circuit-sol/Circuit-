@@ -848,8 +848,8 @@ function PassportContent() {
 
               {/* Garment Authenticity QR Code Modal */}
               {showQR && (
-                <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
-                  <div className="card-glass p-8 md:p-12 flex flex-col items-center animate-scale-in border border-white/20 relative rounded-[2.5rem] max-w-sm w-full shadow-2xl">
+                <div className="fixed inset-0 z-[2000] bg-black/85 backdrop-blur-md flex items-start sm:items-center justify-center p-3 sm:p-4 animate-fade-in overflow-y-auto">
+                  <div className="card-glass p-6 sm:p-10 flex flex-col items-center animate-scale-in border border-white/20 relative rounded-3xl sm:rounded-[2.5rem] max-w-sm w-full shadow-2xl my-auto max-h-[calc(100dvh-1.5rem)] overflow-y-auto">
                     <button 
                       onClick={() => setShowQR(false)}
                       className="absolute top-5 right-5 w-8 h-8 rounded-full border border-white/10 flex items-center justify-center hover:bg-white/10 text-white/70 hover:text-white transition-colors text-base"
@@ -1215,8 +1215,8 @@ function PassportContent() {
 
               {/* Rate Atelier & Review Modal */}
               {showRatingModal && (
-                <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
-                  <div className="bg-[#111] border border-white/10 rounded-3xl p-6 md:p-8 max-w-lg w-full flex flex-col gap-5 animate-scale-in shadow-2xl">
+                <div className="fixed inset-0 z-[2000] bg-black/85 backdrop-blur-md flex items-start sm:items-center justify-center p-3 sm:p-4 animate-fade-in overflow-y-auto">
+                  <div className="bg-[#111] border border-white/10 rounded-3xl p-5 sm:p-8 max-w-lg w-full flex flex-col gap-5 animate-scale-in shadow-2xl my-auto max-h-[calc(100dvh-1.5rem)] overflow-y-auto">
                     <div className="flex justify-between items-center">
                       <div className="flex items-center gap-2.5">
                         <span className="text-xl">✨</span>
@@ -1320,8 +1320,8 @@ function PassportContent() {
 
               {/* Report Issue Modal */}
               {showReportModal && (
-                <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-                  <div className="bg-[#111] border border-white/10 rounded-3xl p-6 max-w-md w-full flex flex-col gap-4 animate-fade-in">
+                <div className="fixed inset-0 z-[2000] bg-black/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+                  <div className="bg-[#111] border border-white/10 rounded-3xl p-5 sm:p-6 max-w-md w-full flex flex-col gap-4 animate-fade-in my-auto max-h-[calc(100dvh-1.5rem)] overflow-y-auto">
                     <div className="flex justify-between items-center">
                       <h3 className="text-sm font-bold text-white uppercase tracking-wider">Report Order Issue</h3>
                       <button onClick={() => setShowReportModal(false)} className="text-[#666] hover:text-white text-lg">✕</button>
