@@ -6,6 +6,7 @@ import {
   useState,
   useCallback,
   useEffect,
+  useRef,
   type ReactNode,
 } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
@@ -129,13 +130,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { wallet, publicKey, signMessage, connected, disconnect, select, wallets, connect } = useWallet();
 
   const [user, setUser]                       = useState<UserSession | null>(null);
+  const userRef                               = useRef<UserSession | null>(null);
   const [isAuthenticating, setAuthenticating] = useState(false);
   const [authStatusText, setAuthStatusText]   = useState<string | null>(null);
   const [authError, setAuthError]             = useState<string | null>(null);
-  const [isInitializing, setIsInitializing]   = useState(true);
   const [needsEmail, setNeedsEmail]           = useState(false);
   const [isMobileDevice, setIsMobileDevice]   = useState(false);
   const [sessionExpired, setSessionExpired]   = useState(false);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   const clearAuthError = useCallback(() => {
     setAuthError(null);
@@ -146,16 +151,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const handleSessionExpiry = useCallback(() => {
+    const wasSignedIn = Boolean(userRef.current?.isSignedIn);
     backendApi.setSessionToken(null);
     removeStoredSession();
-    setUser((prev) => {
-      if (prev?.isSignedIn) {
-        setSessionExpired(true);
-        showToast('Session Expired', 'Your session expired. Please sign in again to continue.');
-      }
-      return null;
-    });
+    userRef.current = null;
+    setUser(null);
     setNeedsEmail(false);
+    if (wasSignedIn) {
+      setSessionExpired(true);
+      showToast('Session Expired', 'Your session expired. Please sign in again to continue.');
+    }
   }, []);
 
   // Listen for 401 session-expired events + check JWT expiry on tab focus & every 60s
@@ -204,30 +209,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // If user explicitly signed out in a previous session, do not restore
     if (isExplicitlyLoggedOut()) {
-      setIsInitializing(false);
       return;
     }
 
     const { token, wallet: savedWallet, email: savedEmail } = getStoredSession();
 
     if (token && savedWallet) {
+      // Check JWT expiry locally before optimistically restoring
+      const expMs = backendApi.getTokenExpiryMs(token);
+      if (expMs !== null && Date.now() >= expMs - 5000) {
+        backendApi.setSessionToken(null);
+        removeStoredSession();
+        setSessionExpired(true);
+        return;
+      }
+
       backendApi.setSessionToken(token);
-      setUser({
+      const restored: UserSession = {
         walletAddress: savedWallet,
         email: savedEmail,
         isSignedIn: true,
-      });
+      };
+      userRef.current = restored;
+      setUser(restored);
 
       // Validate session with /api/auth/me
       backendApi.getMe()
         .then((res) => {
           if (res?.user) {
-            setUser({
+            const verified: UserSession = {
               id: res.user.id,
               walletAddress: res.user.wallet_address,
               email: res.user.email,
               isSignedIn: true,
-            });
+            };
+            userRef.current = verified;
+            setUser(verified);
             if (res.user.email) {
               setStoredSession(token, savedWallet, res.user.email);
               setNeedsEmail(false);
@@ -236,20 +253,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
           }
         })
-        .catch(() => {
-          // Token expired or invalid — notify user clearly
-          backendApi.setSessionToken(null);
-          removeStoredSession();
-          setUser(null);
-          setSessionExpired(true);
-          showToast('Session Expired', 'Your session expired. Please sign in again.');
+        .catch((err: any) => {
+          // Only expire the session on an actual 401; ignore transient network/5xx blips
+          if (err?.status === 401) {
+            handleSessionExpiry();
+          } else {
+            console.warn('Could not validate session with backend (transient error):', err?.message || err);
+          }
         });
 
       if (!savedEmail) setNeedsEmail(true);
     }
-
-    setIsInitializing(false);
-  }, []);
+  }, [handleSessionExpiry]);
 
   // ── SIWS Authentication Engine ───────────────────────────────────────
   const authenticateWallet = useCallback(async (
@@ -340,8 +355,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const address = publicKey.toBase58();
 
-    // If user explicitly signed out, do not auto-authenticate on phantom autoConnect
-    if (isExplicitlyLoggedOut()) {
+    // Do not auto-authenticate if user explicitly signed out, session just expired, or auth is already in flight
+    if (isExplicitlyLoggedOut() || sessionExpired || isAuthenticating) {
       return;
     }
 
@@ -355,28 +370,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       console.log(`⚡ Circuit: Active Phantom account changed from ${user.walletAddress} to ${address}`);
       backendApi.setSessionToken(null);
       removeStoredSession();
+      userRef.current = null;
       setUser(null);
     }
 
-    // Case 3: Check if we have a valid stored token matching this exact address
+    // Case 3: Check if we have a valid (non-expired) stored token matching this exact address
     const stored = getStoredSession();
     if (stored.token && stored.wallet === address) {
-      backendApi.setSessionToken(stored.token);
-      setUser({
-        walletAddress: address,
-        email: stored.email,
-        isSignedIn: true,
-      });
-      return;
+      const expMs = backendApi.getTokenExpiryMs(stored.token);
+      if (expMs === null || Date.now() < expMs - 5000) {
+        backendApi.setSessionToken(stored.token);
+        const restored: UserSession = {
+          walletAddress: address,
+          email: stored.email,
+          isSignedIn: true,
+        };
+        userRef.current = restored;
+        setUser(restored);
+        return;
+      }
+      removeStoredSession();
     }
 
     // Case 4: Authenticate with backend via SIWS
     authenticateWallet(address, (msg) => signMessage!(msg));
-  }, [connected, publicKey, signMessage, user, disconnect, authenticateWallet]);
+  }, [connected, publicKey, signMessage, user, sessionExpired, isAuthenticating, disconnect, authenticateWallet]);
 
   // ── Trigger wallet modal or mobile deep link ─────────────────────────
   const triggerConnect = useCallback(async () => {
     setAuthError(null);
+    setSessionExpired(false);
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem('circuit_user_disconnected');
@@ -483,8 +506,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setNeedsEmail(false);
     setSessionExpired(false);
   }, [disconnect]);
-
-  if (isInitializing) return null;
 
   return (
     <AuthContext.Provider
