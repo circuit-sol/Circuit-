@@ -259,6 +259,7 @@ export interface ChainOrder {
 
 // ── Session Token ──────────────────────────────────────────────────────
 let _sessionToken: string | null = null;
+export const SESSION_EXPIRED_EVENT = 'circuit:session-expired';
 
 export function setSessionToken(token: string | null) {
   _sessionToken = token;
@@ -275,6 +276,28 @@ export function getSessionToken(): string | null {
   return null;
 }
 
+/** Decode JWT exp claim (in ms) without external libraries; returns null if unreadable */
+export function getTokenExpiryMs(token: string | null): number | null {
+  if (!token) return null;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const jsonStr = typeof window !== 'undefined' ? atob(base64) : Buffer.from(base64, 'base64').toString('utf8');
+    const payload = JSON.parse(jsonStr);
+    return typeof payload?.exp === 'number' ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+function notifySessionExpired(reason?: string) {
+  _sessionToken = null;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { detail: { reason: reason || 'SESSION_EXPIRED' } }));
+  }
+}
+
 // ── Core Request Helper ────────────────────────────────────────────────
 async function request<T>(path: string, init?: RequestInit, authenticated = false): Promise<T> {
   const headers: Record<string, string> = {
@@ -283,7 +306,12 @@ async function request<T>(path: string, init?: RequestInit, authenticated = fals
 
   const token = getSessionToken();
   if (authenticated && token) {
-    headers['Authorization'] = `Bearer ${token}`;
+    const expMs = getTokenExpiryMs(token);
+    if (expMs !== null && Date.now() >= expMs - 5000) {
+      notifySessionExpired('TOKEN_EXPIRED');
+    } else {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
   }
 
   const res = await fetch(`${BASE}${path}`, {
@@ -299,9 +327,13 @@ async function request<T>(path: string, init?: RequestInit, authenticated = fals
   }
 
   if (!res.ok) {
+    if (authenticated && res.status === 401 && token) {
+      notifySessionExpired(String(body['error'] || 'SESSION_EXPIRED'));
+    }
     const err = Object.assign(
       new Error((body['message'] ?? body['error'] ?? 'Backend error') as string),
-      body
+      body,
+      { status: res.status }
     );
     throw err;
   }

@@ -20,7 +20,7 @@ const NAV_LINKS = [
 
 export default function Navbar({ customEditions }: { customEditions?: any[] }) {
   const pathname = usePathname();
-  const { user, isSignedIn, signOut } = useAuth();
+  const { user, isSignedIn, signOut, sessionExpired, clearSessionExpired } = useAuth();
   const [editions, setEditions] = useState<any[]>(customEditions || []);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isSignInOpen, setIsSignInOpen] = useState(false);
@@ -424,6 +424,38 @@ export default function Navbar({ customEditions }: { customEditions?: any[] }) {
           </div>
         </div>
       </div>
+
+      {/* Session Expired Notice Banner */}
+      {sessionExpired && !isSignedIn && (
+        <div className="fixed top-[72px] left-0 w-full z-[998] bg-amber-500/15 border-b border-amber-500/35 backdrop-blur-xl px-4 py-2.5">
+          <div className="max-w-[1400px] mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-amber-200 font-medium">
+              Your session expired. Sign in again to place orders or manage your account.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSignInMode('signin');
+                  setIsSignInOpen(true);
+                  clearSessionExpired();
+                }}
+                className="px-3.5 py-1 rounded-full bg-white text-black font-bold text-[0.7rem] hover:bg-neutral-200 transition-colors"
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={clearSessionExpired}
+                className="text-amber-200/70 hover:text-white px-1.5 text-sm"
+                aria-label="Dismiss session expired notice"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <SignInModal isOpen={isSignInOpen} onClose={() => setIsSignInOpen(false)} mode={signInMode} />
     </>

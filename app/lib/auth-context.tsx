@@ -11,6 +11,7 @@ import {
 import { useWallet } from '@solana/wallet-adapter-react';
 import { utils } from '@coral-xyz/anchor';
 import * as backendApi from '@/lib/backendApi';
+import { showToast } from '@/components/Toast';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -39,6 +40,9 @@ interface AuthContextType {
   isMobileDevice: boolean;
   /** True if user has connected but hasn't provided their email yet */
   needsEmail: boolean;
+  /** True if the user's previous session expired and they need to sign in again */
+  sessionExpired: boolean;
+  clearSessionExpired: () => void;
   /** Call after the user submits the post-login email prompt */
   saveEmail: (email: string) => Promise<void>;
 }
@@ -54,6 +58,8 @@ const AuthContext = createContext<AuthContextType>({
   clearAuthError: () => {},
   isMobileDevice: false,
   needsEmail: false,
+  sessionExpired: false,
+  clearSessionExpired: () => {},
   saveEmail: async () => {},
 });
 
@@ -129,10 +135,59 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isInitializing, setIsInitializing]   = useState(true);
   const [needsEmail, setNeedsEmail]           = useState(false);
   const [isMobileDevice, setIsMobileDevice]   = useState(false);
+  const [sessionExpired, setSessionExpired]   = useState(false);
 
   const clearAuthError = useCallback(() => {
     setAuthError(null);
   }, []);
+
+  const clearSessionExpired = useCallback(() => {
+    setSessionExpired(false);
+  }, []);
+
+  const handleSessionExpiry = useCallback(() => {
+    backendApi.setSessionToken(null);
+    removeStoredSession();
+    setUser((prev) => {
+      if (prev?.isSignedIn) {
+        setSessionExpired(true);
+        showToast('Session Expired', 'Your session expired. Please sign in again to continue.');
+      }
+      return null;
+    });
+    setNeedsEmail(false);
+  }, []);
+
+  // Listen for 401 session-expired events + check JWT expiry on tab focus & every 60s
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const onExpiredEvent = () => handleSessionExpiry();
+    const checkExpiry = () => {
+      const token = backendApi.getSessionToken();
+      if (!token) return;
+      const expMs = backendApi.getTokenExpiryMs(token);
+      if (expMs !== null && Date.now() >= expMs - 5000) {
+        handleSessionExpiry();
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') checkExpiry();
+    };
+
+    window.addEventListener(backendApi.SESSION_EXPIRED_EVENT, onExpiredEvent);
+    window.addEventListener('focus', checkExpiry);
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = setInterval(checkExpiry, 60000);
+
+    return () => {
+      window.removeEventListener(backendApi.SESSION_EXPIRED_EVENT, onExpiredEvent);
+      window.removeEventListener('focus', checkExpiry);
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearInterval(interval);
+    };
+  }, [handleSessionExpiry]);
 
   // ── Detect mobile device on mount ──────────────────────────────────
   useEffect(() => {
@@ -182,10 +237,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         })
         .catch(() => {
-          // Token expired or invalid
+          // Token expired or invalid — notify user clearly
           backendApi.setSessionToken(null);
           removeStoredSession();
           setUser(null);
+          setSessionExpired(true);
+          showToast('Session Expired', 'Your session expired. Please sign in again.');
         });
 
       if (!savedEmail) setNeedsEmail(true);
@@ -246,6 +303,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       backendApi.setSessionToken(authData.token);
       setStoredSession(authData.token, targetAddress, authData.user.email);
+      setSessionExpired(false);
 
       setUser({
         id: authData.user.id,
@@ -423,6 +481,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     removeStoredSession();
     setUser(null);
     setNeedsEmail(false);
+    setSessionExpired(false);
   }, [disconnect]);
 
   if (isInitializing) return null;
@@ -440,6 +499,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearAuthError,
         isMobileDevice,
         needsEmail,
+        sessionExpired,
+        clearSessionExpired,
         saveEmail,
       }}
     >

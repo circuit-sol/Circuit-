@@ -519,6 +519,12 @@ function DropPageContent() {
         } catch (chainErr: any) {
           console.warn('Verified chain intent encountered issue:', chainErr);
           const errMsg = chainErr?.message || chainErr?.error || '';
+          if (chainErr?.status === 401 || errMsg.includes('INVALID_OR_EXPIRED_SESSION') || errMsg.includes('UNAUTHORIZED') || errMsg.includes('SESSION_EXPIRED')) {
+            showToast('Session Expired', 'Please sign in again to complete your order.');
+            setIsSignInOpen(true);
+            setTxState('idle');
+            return;
+          }
           if (errMsg.includes('BATCH_NOT_OPEN')) {
             const openTimeStr = selectedBatch?.opens_at ? new Date(selectedBatch.opens_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'the scheduled time';
             showToast('Preorder Not Open', `This drop opens at ${openTimeStr}. Please check back when it opens!`);
@@ -1369,6 +1375,8 @@ function DropPageContent() {
                    batches.length === 0 ? 'Batch Scheduling In Progress' :
                    isNotOpenYet && selectedBatch?.opens_at ?
                      `Opens at ${new Date(selectedBatch.opens_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` :
+                   !isSignedIn ?
+                     'Sign In to Pre-Order' :
                    paymentMethod === 'fiat' ?
                      `Card Checkout (Coming Soon — ${pricing.totalUsdFormatted})` :
                      `Pre-Order (${pricing.totalSolFormatted} SOL)`}
