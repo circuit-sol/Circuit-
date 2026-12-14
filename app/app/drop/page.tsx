@@ -198,16 +198,6 @@ function DropPageContent() {
             } catch (_) {}
           }
 
-          // 3. Fallback to API endpoint if available
-          try {
-            const BASE = (process.env.NEXT_PUBLIC_BACKEND_URL ?? 'http://localhost:3001').replace(/\/+$/, '');
-            const countRes = await fetch(`${BASE}/api/db/orders/count/${encodeURIComponent(edId)}`);
-            if (countRes.ok) {
-              const { count: apiCount } = await countRes.json();
-              if (apiCount > count) count = apiCount;
-            }
-          } catch (_) {}
-
           return count;
         }
 
@@ -228,10 +218,13 @@ function DropPageContent() {
           if (!isMounted) return;
           if (batchRes?.batches && batchRes.batches.length > 0) {
             setBatches(batchRes.batches);
-            resolvedBatch = batchRes.batches[0];
-            setSelectedBatch(batchRes.batches[0]);
-            if (batchRes.batches[0].pickup_locations?.length > 0) {
-              setSelectedLocationId(batchRes.batches[0].pickup_locations[0].id || 'loc-1');
+            const openBatch = batchRes.batches.find(
+              (b) => b.sales_window_status !== 'closed' && (!b.closes_at || new Date(b.closes_at).getTime() > Date.now())
+            ) || batchRes.batches[0];
+            resolvedBatch = openBatch;
+            setSelectedBatch(openBatch);
+            if (openBatch.pickup_locations?.length > 0) {
+              setSelectedLocationId(openBatch.pickup_locations[0].id || 'loc-1');
             }
           } else {
             // Check seller batches
@@ -340,6 +333,15 @@ function DropPageContent() {
   const maxSupply = activeEdition?.max_supply || 0;
   const isSoldOut = activeEdition ? mintedCount >= maxSupply : false;
   const fillPercent = maxSupply > 0 ? Math.min(100, (mintedCount / maxSupply) * 100) : 0;
+  const isExpired = Boolean(
+    selectedBatch && (
+      selectedBatch.sales_window_status === 'closed' ||
+      (selectedBatch.closes_at && new Date(selectedBatch.closes_at).getTime() <= Date.now())
+    )
+  );
+  const isNotOpenYet = Boolean(
+    selectedBatch?.opens_at && new Date(selectedBatch.opens_at).getTime() > Date.now()
+  );
 
   // Delivery Options Configuration
   const allowsDelivery = Boolean(activeEdition?.allows_delivery);
@@ -365,6 +367,17 @@ function DropPageContent() {
 
   const handleOrder = async () => {
     if (processingRef.current) return;
+
+    if (isExpired) {
+      showToast('Drop Closed', 'This drop has ended and is no longer accepting orders.');
+      return;
+    }
+
+    if (isNotOpenYet && selectedBatch?.opens_at) {
+      const openTimeStr = new Date(selectedBatch.opens_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      showToast('Not Open Yet', `This drop opens at ${openTimeStr}.`);
+      return;
+    }
 
     if (!isSignedIn) {
       setIsSignInOpen(true);
@@ -411,20 +424,6 @@ function DropPageContent() {
             const totalMax = res.stats.max_supply || activeEdition.max_supply || 0;
             if (totalMax > 0 && currentClaimed + quantity > totalMax) {
               showToast('Sold Out', 'Sorry! This drop has insufficient capacity remaining.');
-              setTxState('soldout');
-              setIsVerifyingStock(false);
-              processingRef.current = false;
-              return;
-            }
-          }
-        } else {
-          const BASE = (process.env.NEXT_PUBLIC_BACKEND_URL ?? 'http://localhost:3001').replace(/\/+$/, '');
-          const countRes = await fetch(`${BASE}/api/db/orders/count/${encodeURIComponent(activeEdition.id)}`);
-          if (countRes.ok) {
-            const { count } = await countRes.json();
-            setMintedCount(count);
-            if (count >= activeEdition.max_supply) {
-              showToast('Sold Out', 'Sorry! This drop reached maximum capacity a moment ago.');
               setTxState('soldout');
               setIsVerifyingStock(false);
               processingRef.current = false;
@@ -911,15 +910,23 @@ function DropPageContent() {
                   </div>
                   <div className="flex items-baseline gap-2">
                     <span className="text-base sm:text-lg font-bold text-white tracking-tight">
-                      {maxSupply - mintedCount} Left
+                      {Math.max(0, maxSupply - mintedCount)} Left
                     </span>
                     <span className="text-[0.65rem] font-mono text-[#666]">
                       / {maxSupply} Units
                     </span>
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[0.6rem] font-mono font-semibold uppercase tracking-wider whitespace-nowrap">
-                  {isSoldOut ? 'Sold Out' : 'Open Drop'}
+                <span className={`px-2.5 py-1 rounded-full border text-[0.6rem] font-mono font-semibold uppercase tracking-wider whitespace-nowrap ${
+                  isExpired
+                    ? 'bg-red-500/10 border-red-500/25 text-red-400'
+                    : isSoldOut
+                      ? 'bg-white/5 border-white/15 text-[#888]'
+                      : isNotOpenYet
+                        ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
+                        : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                }`}>
+                  {isExpired ? 'Drop Closed' : isSoldOut ? 'Sold Out' : isNotOpenYet ? 'Opens Soon' : 'Open Drop'}
                 </span>
               </div>
 
@@ -943,7 +950,7 @@ function DropPageContent() {
                 </div>
                 <span
                   className="px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/10 text-white/70 text-[0.6rem] font-mono font-semibold uppercase tracking-wider whitespace-nowrap cursor-help"
-                  title={`Live Oracle Conversion: 1 SOL ≈ $${(solPrice || 111.20).toFixed(2)} USD`}
+                  title={`Live Rate: 1 SOL ≈ $${(solPrice || 111.20).toFixed(2)} USD`}
                 >
                   {solPrice ? `1 SOL ≈ $${solPrice.toFixed(0)}` : 'Escrow Rate'}
                 </span>
@@ -1013,17 +1020,30 @@ function DropPageContent() {
                     >
                       <div className="flex items-center justify-between mb-1.5">
                         <span className="text-xs font-bold text-white tracking-wide">{b.name}</span>
-                        <span className={`text-[0.6rem] font-bold uppercase px-2 py-0.5 rounded-full border ${
-                          b.opens_at && new Date(b.opens_at).getTime() > Date.now()
-                            ? 'border-amber-400/30 text-amber-400 bg-amber-400/10'
-                            : 'border-emerald-400/30 text-emerald-400 bg-emerald-400/10'
-                        }`}>
-                          {b.opens_at && new Date(b.opens_at).getTime() > Date.now() ? 'Opens Soon' : (b.sales_window_status || 'Open Drop')}
-                        </span>
+                        {(() => {
+                          const bClosed = b.sales_window_status === 'closed' || (b.closes_at && new Date(b.closes_at).getTime() <= Date.now());
+                          const bUpcoming = !bClosed && b.opens_at && new Date(b.opens_at).getTime() > Date.now();
+                          return (
+                            <span className={`text-[0.6rem] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                              bClosed
+                                ? 'border-red-400/30 text-red-400 bg-red-400/10'
+                                : bUpcoming
+                                  ? 'border-amber-400/30 text-amber-400 bg-amber-400/10'
+                                  : 'border-emerald-400/30 text-emerald-400 bg-emerald-400/10'
+                            }`}>
+                              {bClosed ? 'Closed' : bUpcoming ? 'Opens Soon' : 'Open Drop'}
+                            </span>
+                          );
+                        })()}
                       </div>
                       <div className="text-[0.65rem] text-[#888] font-mono space-y-0.5">
                         <div>Estimated Arrival: {new Date(b.release_at).toLocaleDateString()}</div>
-                        <div>Collection Point: {b.pickup_locations?.[0]?.name ? `${b.pickup_locations[0].name} (${b.pickup_locations[0].city})` : 'Designated Atelier Point'}</div>
+                        <div>
+                          Collection Point:{' '}
+                          {b.pickup_locations?.[0]?.name
+                            ? `${b.pickup_locations[0].name}${b.pickup_locations[0].city ? ` (${b.pickup_locations[0].city})` : ''}`
+                            : 'Designated Collection Point'}
+                        </div>
                       </div>
                     </button>
                   );
@@ -1291,30 +1311,37 @@ function DropPageContent() {
           {/* Transaction CTA */}
           <div className="flex flex-col gap-6">
             
-            {/* Payment Method Selector */}
-            <div className="flex flex-col gap-3">
-              <span className="text-[0.65rem] text-[#666] uppercase tracking-[0.12em] font-bold">Payment Method</span>
-              <div className="flex bg-white/[0.02] border border-white/5 rounded-xl p-1 gap-1">
-                <button 
-                  onClick={() => setPaymentMethod('crypto')}
-                  className={`flex-1 py-3 text-xs font-bold uppercase tracking-widest rounded-lg transition-all flex items-center justify-center gap-1.5 ${paymentMethod === 'crypto' ? 'bg-white text-black shadow-[0_0_20px_rgba(255,255,255,0.1)]' : 'text-[#666] hover:text-white hover:bg-white/[0.02]'}`}
-                >
-                  <span>Solana Crypto ({pricing.totalSolFormatted} SOL)</span>
-                </button>
-                <button 
-                  onClick={() => {
-                    setPaymentMethod('fiat');
-                    setShowFiatModal(true);
-                  }}
-                  className={`flex-1 py-3 text-xs font-bold uppercase tracking-widest rounded-lg transition-all flex items-center justify-center gap-2 relative ${paymentMethod === 'fiat' ? 'bg-white text-black shadow-[0_0_20px_rgba(255,255,255,0.1)]' : 'text-[#888] hover:text-white hover:bg-white/[0.02]'}`}
-                >
-                  <span>Card / Fiat</span>
-                  <span className="text-[0.55rem] font-mono font-bold tracking-tight px-1.5 py-0.5 rounded-full bg-amber-400/20 text-amber-400 border border-amber-400/30 uppercase">
-                    Coming Soon
-                  </span>
-                </button>
+            {/* Payment Method Selector (hidden when drop is closed or sold out) */}
+            {isExpired ? (
+              <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/25 text-xs text-red-300 leading-relaxed">
+                <strong className="text-red-200 block mb-0.5">This drop has closed</strong>
+                The pre-order window ended{selectedBatch?.closes_at ? ` on ${new Date(selectedBatch.closes_at).toLocaleDateString()}` : ''}. Payment options are no longer available for this drop.
               </div>
-            </div>
+            ) : !isSoldOut && (
+              <div className="flex flex-col gap-3">
+                <span className="text-[0.65rem] text-[#666] uppercase tracking-[0.12em] font-bold">Payment Method</span>
+                <div className="flex bg-white/[0.02] border border-white/5 rounded-xl p-1 gap-1">
+                  <button
+                    onClick={() => setPaymentMethod('crypto')}
+                    className={`flex-1 py-3 text-xs font-bold uppercase tracking-widest rounded-lg transition-all flex items-center justify-center gap-1.5 ${paymentMethod === 'crypto' ? 'bg-white text-black shadow-[0_0_20px_rgba(255,255,255,0.1)]' : 'text-[#666] hover:text-white hover:bg-white/[0.02]'}`}
+                  >
+                    <span>Solana Crypto ({pricing.totalSolFormatted} SOL)</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setPaymentMethod('fiat');
+                      setShowFiatModal(true);
+                    }}
+                    className={`flex-1 py-3 text-xs font-bold uppercase tracking-widest rounded-lg transition-all flex items-center justify-center gap-2 relative ${paymentMethod === 'fiat' ? 'bg-white text-black shadow-[0_0_20px_rgba(255,255,255,0.1)]' : 'text-[#888] hover:text-white hover:bg-white/[0.02]'}`}
+                  >
+                    <span>Card / Fiat</span>
+                    <span className="text-[0.55rem] font-mono font-bold tracking-tight px-1.5 py-0.5 rounded-full bg-amber-400/20 text-amber-400 border border-amber-400/30 uppercase">
+                      Coming Soon
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Escrow Protocol & Cancellation Guarantee Notice */}
             <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] text-[0.68rem] text-[#999] leading-relaxed space-y-2">
@@ -1346,18 +1373,19 @@ function DropPageContent() {
               )}
 
               <button
-                className={`btn-circuit w-full ${txState === 'signing' || isVerifyingStock ? 'signing' : ''} ${isSoldOut || activeEdition.published === false || batches.length === 0 ? '!bg-[#111] !text-[#555] !border-white/10' : ''}`}
-                onClick={activeEdition.published !== false && batches.length > 0 ? handleOrder : undefined}
-                disabled={txState === 'signing' || isVerifyingStock || isSoldOut || activeEdition.published === false || batches.length === 0}
+                className={`btn-circuit w-full ${txState === 'signing' || isVerifyingStock ? 'signing' : ''} ${isExpired || isNotOpenYet || isSoldOut || activeEdition.published === false || batches.length === 0 ? '!bg-[#111] !text-[#555] !border-white/10' : ''}`}
+                onClick={!isExpired && !isNotOpenYet && activeEdition.published !== false && batches.length > 0 ? handleOrder : undefined}
+                disabled={txState === 'signing' || isVerifyingStock || isExpired || isNotOpenYet || isSoldOut || activeEdition.published === false || batches.length === 0}
               >
                 <span>
                   {isVerifyingStock ? 'Checking stock...' :
-                   txState === 'signing' ? 'Processing on Solana...' : 
+                   txState === 'signing' ? 'Processing on Solana...' :
                    txState === 'success' ? '✓ Order Confirmed' :
                    activeEdition.published === false ? 'Preview Mode (Unpublished)' :
+                   isExpired ? 'Drop Closed' :
                    isSoldOut ? 'Sold Out' :
                    batches.length === 0 ? 'Batch Scheduling In Progress' :
-                   selectedBatch?.opens_at && new Date(selectedBatch.opens_at).getTime() > Date.now() ?
+                   isNotOpenYet && selectedBatch?.opens_at ?
                      `Opens at ${new Date(selectedBatch.opens_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` :
                    paymentMethod === 'fiat' ?
                      `Card Checkout (Coming Soon — ${pricing.totalUsdFormatted})` :
@@ -1366,7 +1394,7 @@ function DropPageContent() {
                 <span className="btn-arrow">
                   {txState === 'signing' || isVerifyingStock ? (
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="animate-spin"><path d="M12 2a10 10 0 010 20 10 10 0 010-20"/></svg>
-                  ) : isSoldOut || activeEdition.published === false || batches.length === 0 ? (
+                  ) : isExpired || isNotOpenYet || isSoldOut || activeEdition.published === false || batches.length === 0 ? (
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="opacity-20"><path d="M18 6L6 18M6 6l12 12"/></svg>
                   ) : (
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>

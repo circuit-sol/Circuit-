@@ -122,14 +122,11 @@ export default function GarmentPassportPage() {
             <h3 className="text-[0.6rem] font-bold uppercase tracking-[0.2em] text-[#444] mb-4">Garment Specifications</h3>
             <div className="card-glass overflow-hidden">
               {[
-                { k: 'Collection', v: 'Drop Zero' },
+                { k: 'Collection', v: passport.garmentName || passport.dropId || 'Circuit Edition' },
                 { k: 'Main Fabric', v: passport.fabric },
                 { k: 'Headpiece', v: passport.cap },
                 { k: 'Embroidery', v: passport.embroidery },
-                { k: 'Origin', v: 'Made in Nigeria' },
-
                 { k: 'Produced', v: passport.productionDate },
-
               ].map((row, i, arr) => (
                 <div key={row.k} className={`flex justify-between items-center p-5 text-sm ${i < arr.length - 1 ? 'border-b border-white/[0.04]' : ''}`}>
                   <span className="text-[#666] font-medium">{row.k}</span>

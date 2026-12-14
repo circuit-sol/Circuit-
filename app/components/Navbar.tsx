@@ -52,29 +52,29 @@ export default function Navbar({ customEditions }: { customEditions?: any[] }) {
   // Handle outside clicks and scroll
   useEffect(() => {
     const handleClose = () => setIsProfileOpen(false);
-    
+    const handleMouseDown = (e: MouseEvent) => {
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        handleClose();
+      }
+    };
+
     if (isProfileOpen) {
-      document.addEventListener('mousedown', (e) => {
-        if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
-          handleClose();
-        }
-      });
+      document.addEventListener('mousedown', handleMouseDown);
       window.addEventListener('scroll', handleClose, { passive: true });
     }
 
     return () => {
-      document.removeEventListener('mousedown', handleClose);
+      document.removeEventListener('mousedown', handleMouseDown);
       window.removeEventListener('scroll', handleClose);
     };
   }, [isProfileOpen]);
 
   // Lock scroll when drawer is open
   useEffect(() => {
-    if (drawerOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
+    document.body.style.overflow = drawerOpen ? 'hidden' : 'unset';
+    return () => {
       document.body.style.overflow = 'unset';
-    }
+    };
   }, [drawerOpen]);
 
   const activePage = pathname.startsWith('/passport') ? 'passport' :

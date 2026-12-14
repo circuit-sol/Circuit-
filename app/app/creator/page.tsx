@@ -1827,12 +1827,12 @@ export default function CreatorStudioPage() {
                         ? 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10'
                         : 'border-white/10 text-[#888] bg-white/[0.02]'
                     }`}>
-                      {editionForm.allows_delivery ? 'Doorstep Delivery: Activated' : 'Doorstep Delivery: Deactivated (Station Pickup Only)'}
+                      {editionForm.allows_delivery ? 'Delivery: Activated' : 'Delivery: Deactivated (Collection Point Only)'}
                     </span>
                   </div>
 
                   <p className="text-[0.65rem] text-[#888] font-mono leading-relaxed">
-                    Decide how your buyers receive this collection piece. You can keep it strictly exclusive to in-person Atelier Stations or activate direct courier delivery to buyer doorsteps.
+                    Decide how your buyers receive this collection piece. You can keep it strictly for in-person Collection Point pickup or activate direct delivery.
                   </p>
 
                   {/* Mode Selectors */}
@@ -1848,14 +1848,14 @@ export default function CreatorStudioPage() {
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-white font-mono flex items-center gap-1.5">
-                          <span>📍</span> Atelier Station Only
+                          <span>📍</span> Collection Point Only
                         </span>
                         {!editionForm.allows_delivery && (
                           <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
                         )}
                       </div>
                       <p className="text-[0.65rem] text-[#888] leading-relaxed">
-                        Physical pickup only. Buyer collects directly from your verified studio station with instant NFC tag authentication.
+                        In-person pickup only. Buyer collects from your designated Collection Point with QR verification.
                       </p>
                     </button>
 
@@ -1870,14 +1870,14 @@ export default function CreatorStudioPage() {
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-white font-mono flex items-center gap-1.5">
-                          <span>🚚</span> Enable Doorstep Delivery
+                          <span>🚚</span> Enable Delivery
                         </span>
                         {editionForm.allows_delivery && (
                           <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
                         )}
                       </div>
                       <p className="text-[0.65rem] text-[#888] leading-relaxed">
-                        Buyers can choose either Atelier Station pickup OR provide their home/business address for bonded courier dispatch.
+                        Buyers can choose either Collection Point pickup OR provide their address for direct delivery.
                       </p>
                     </button>
                   </div>
