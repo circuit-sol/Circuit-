@@ -435,10 +435,63 @@ export async function executeVerifiedCancel(
 
   onStepChange?.('sign');
   const tx = Transaction.from(Buffer.from(intent.transaction_base64, 'base64'));
+  const originalMsgBase64 = Buffer.from(tx.serializeMessage()).toString('base64');
   const signedTx = await signTransaction(tx);
-  const signedBase64 = Buffer.from(signedTx.serialize({ requireAllSignatures: false })).toString('base64');
+  const signedMsgBase64 = Buffer.from(signedTx.serializeMessage()).toString('base64');
+
+  // If Phantom (or another wallet) injected ComputeBudget priority-fee instructions
+  // into the un-cosigned cancel transaction, the serialized message bytes differ from
+  // intent.message_base64 and /api/chain/intents/:id/submit rejects with TRANSACTION_MISMATCH.
+  // Broadcast the valid signed cancel tx directly to Solana, then sync the order in Supabase
+  // via GET /api/chain/orders/:id (which runs syncOrder from the live on-chain OrderReceipt).
+  if (signedMsgBase64 !== originalMsgBase64) {
+    onStepChange?.('submit');
+    const connection = new Connection(RPC_ENDPOINT, 'confirmed');
+    const signature = await connection.sendRawTransaction(signedTx.serialize(), {
+      skipPreflight: false,
+      preflightCommitment: 'confirmed',
+      maxRetries: 3,
+    });
+
+    onStepChange?.('confirm');
+    const confirmation = await connection.confirmTransaction(
+      {
+        signature,
+        blockhash: signedTx.recentBlockhash || tx.recentBlockhash!,
+        lastValidBlockHeight: intent.last_valid_block_height,
+      },
+      'confirmed'
+    );
+    if (confirmation.value.err) {
+      throw new Error(`On-chain cancellation failed: ${JSON.stringify(confirmation.value.err)}`);
+    }
+
+    // Sync the cancelled state into Supabase via GET /api/chain/orders/:id once finalized
+    let syncedOrder: backendApi.ChainOrder | undefined;
+    for (let i = 0; i < 15; i++) {
+      try {
+        const res = await backendApi.getChainOrderById(orderId);
+        if (res?.order) {
+          syncedOrder = res.order;
+          if (res.order.cancelled) break;
+        }
+      } catch {
+        // Keep polling while slot reaches finalized
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    }
+
+    return {
+      status: 'confirmed' as const,
+      intent_id: intent.intent_id,
+      signature,
+      solscanUrl: solscanTxUrl(signature),
+      order: syncedOrder,
+    };
+  }
 
   onStepChange?.('submit');
+  const signedBase64 = Buffer.from(signedTx.serialize({ requireAllSignatures: false })).toString('base64');
   const submitRes = await backendApi.submitChainIntent(intent.intent_id, signedBase64);
   const signature = submitRes.signature;
 
