@@ -169,19 +169,19 @@ export interface OrderLike {
 export function resolveUniqueOrderSerials<T extends OrderLike>(orders: T[]): T[] {
   if (!orders || orders.length === 0) return orders;
 
-  // Group by drop/edition
+  // Group by edition/drop (serial counters are scoped per edition on the backend)
   const byDrop = new Map<string, T[]>();
   orders.forEach((ord) => {
-    const dropKey = ord.drop_id || ord.batch_id || 'default';
+    const dropKey = ord.edition_id || ord.drop_id || ord.batch_id || 'default';
     if (!byDrop.has(dropKey)) byDrop.set(dropKey, []);
     byDrop.get(dropKey)!.push(ord);
   });
 
   byDrop.forEach((dropOrders) => {
-    // 1. Sort chronologically (oldest first) so established prior purchases retain their assigned serials
+    // 1. Sort chronologically (oldest first) so established prior purchases retain their serials
     dropOrders.sort((a, b) => {
-      const tA = new Date(a.created_at || a.purchased_at || 0).getTime();
-      const tB = new Date(b.created_at || b.purchased_at || 0).getTime();
+      const tA = new Date(a.purchased_at || a.created_at || 0).getTime();
+      const tB = new Date(b.purchased_at || b.created_at || 0).getTime();
       const validA = isNaN(tA) ? 0 : tA;
       const validB = isNaN(tB) ? 0 : tB;
       return validA - validB;
@@ -190,33 +190,43 @@ export function resolveUniqueOrderSerials<T extends OrderLike>(orders: T[]): T[]
     const usedSerials = new Set<number>();
     const pendingOrders: T[] = [];
 
-    // 2. Identify legitimate serials and flag duplicates / missing for sequential reassignment
+    // 2. Preserve backend-assigned garment_serial values verbatim (including cancelled orders,
+    //    whose serials are permanently retired and must never be reused by later orders).
     dropOrders.forEach((o) => {
-      const existing = o.garment_serial || o.order_number;
+      const hasBackendSerial = o.garment_serial !== undefined && o.garment_serial !== null && o.garment_serial !== '';
+      const existing = hasBackendSerial ? o.garment_serial : o.order_number;
       const parsed = existing !== undefined && existing !== null && existing !== '' ? parseInt(String(existing), 10) : NaN;
 
-      if (!isNaN(parsed) && parsed > 0 && !usedSerials.has(parsed)) {
-        usedSerials.add(parsed);
+      // Also reserve every unit serial in multi-unit orders
+      if (Array.isArray(o.garments)) {
+        o.garments.forEach((g: any) => {
+          const gs = parseInt(String(g?.garment_serial ?? ''), 10);
+          if (!isNaN(gs) && gs > 0) usedSerials.add(gs);
+        });
+      }
+
+      if (!isNaN(parsed) && parsed > 0 && (hasBackendSerial || !usedSerials.has(parsed))) {
+        const qty = Math.max(1, Number(o.quantity) || 1);
+        for (let i = 0; i < qty; i++) usedSerials.add(parsed + i);
         o.garment_serial = String(parsed);
         o.order_number = parsed;
       } else {
-        // Clear collision or missing serial so it receives a unique sequential number
+        // Only legacy/offline orders with no backend serial fall back to local numbering
         o.garment_serial = undefined;
         o.order_number = undefined;
         pendingOrders.push(o);
       }
     });
 
-    // 3. Assign next available non-conflicting positive serial to pending orders
-    let nextCandidate = 1;
+    // 3. Assign monotonic fallback serials strictly AFTER the highest known serial
+    //    so we never fill gaps left by cancelled orders.
+    let nextCandidate = usedSerials.size > 0 ? Math.max(...Array.from(usedSerials)) + 1 : 1;
     pendingOrders.forEach((o) => {
-      while (usedSerials.has(nextCandidate)) {
-        nextCandidate++;
-      }
+      const qty = Math.max(1, Number(o.quantity) || 1);
       o.garment_serial = String(nextCandidate);
       o.order_number = nextCandidate;
-      usedSerials.add(nextCandidate);
-      nextCandidate++;
+      for (let i = 0; i < qty; i++) usedSerials.add(nextCandidate + i);
+      nextCandidate += qty;
     });
   });
 

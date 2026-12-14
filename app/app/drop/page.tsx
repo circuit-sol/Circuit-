@@ -463,19 +463,29 @@ function DropPageContent() {
             },
           });
 
-          // Persist order in database for order lookup and supply counter
-          const assignedPieceNum = (mintedCount || 0) + 1;
+          // Use the authoritative, monotonic, immutable garment_serial allocated by the backend
+          // (never fabricate from mintedCount + 1, which clashes with retired/cancelled serials)
+          const rawBackendSerial = verified.order?.garment_serial;
+          const parsedBackendSerial =
+            rawBackendSerial !== undefined && rawBackendSerial !== null && rawBackendSerial !== ''
+              ? Number(rawBackendSerial)
+              : NaN;
+          const authoritativeSerial =
+            !Number.isNaN(parsedBackendSerial) && parsedBackendSerial > 0
+              ? parsedBackendSerial
+              : undefined;
+
           try {
             await saveOrder({
               email: user.email,
               drop_id: activeEdition.id,
               tx_signature: verified.signature,
-              escrow_pda: verified.order?.vault_address || verified.order?.order_address || verified.signature,
+              escrow_pda: verified.order?.order_address || verified.order?.vault_address || verified.signature,
               amount_usd: totalUsd,
               size: selectedSize,
               quantity: quantity,
-              garment_serial: String(assignedPieceNum),
-              order_number: assignedPieceNum,
+              garment_serial: authoritativeSerial !== undefined ? String(authoritativeSerial) : undefined,
+              order_number: authoritativeSerial,
             });
           } catch (dbErr) {
             console.warn('DB order save notice:', dbErr);
@@ -503,8 +513,9 @@ function DropPageContent() {
               wallet_address: (user?.walletAddress || '').trim().toLowerCase(),
               release_at: selectedBatch.release_at,
               pickup_location_id: pickupLocId,
-              order_number: assignedPieceNum,
-              garment_serial: String(assignedPieceNum),
+              order_number: authoritativeSerial,
+              garment_serial: authoritativeSerial !== undefined ? String(authoritativeSerial) : undefined,
+              garments: verified.order?.garments,
               fulfillment_type: fulfillmentType,
               delivery_address: fulfillmentType === 'delivery' ? deliveryAddress.trim() : undefined,
               delivery_city: fulfillmentType === 'delivery' ? deliveryCity.trim() : undefined,
@@ -524,7 +535,7 @@ function DropPageContent() {
             orderId: verified.orderId,
             vaultAddress: verified.order?.vault_address,
             orderAddress: verified.order?.order_address,
-            orderNumber: (mintedCount || 0) + 1,
+            orderNumber: authoritativeSerial,
             amountSol: totalSol,
             amountUsd: totalUsd,
             quantity,
@@ -536,7 +547,12 @@ function DropPageContent() {
               ? `Doorstep Courier (${deliveryAddress.trim()}, ${deliveryCity.trim()})`
               : selectedBatch.pickup_locations?.find((l) => (l.id || '') === pickupLocId)?.name || 'Official Atelier Station',
           });
-          showToast('✓ Confirmed', `Order #${(mintedCount || 0) + 1} confirmed on Solana Devnet!`);
+          showToast(
+            '✓ Confirmed',
+            authoritativeSerial !== undefined
+              ? `Order #${authoritativeSerial} confirmed on Solana Devnet!`
+              : 'Order confirmed on Solana Devnet!'
+          );
           setTimeout(() => {
             document.getElementById('drop-tx')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           }, 100);
