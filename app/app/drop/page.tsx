@@ -157,48 +157,18 @@ function DropPageContent() {
           setComputedPrice(Number(activeEdition.price_usd || 0));
         }
 
-        // Helper to resolve accurate booked count across on-chain escrow, local cache, and API
-        async function resolveMintedCount(edId: string, b: backendApi.Batch | null) {
-          let count = 0;
-
-          // 0. Query public batch stats from API (authoritative DB claimed units & max supply)
-          if (b?.id) {
-            try {
-              const res = await backendApi.getBatchStats(b.id);
-              if (typeof res?.stats?.edition?.claimed_units === 'number') {
-                return res.stats.edition.claimed_units;
-              }
-            } catch (_) {}
+        // Authoritative public stock count from Supabase (same for every user & browser)
+        async function resolveMintedCount(b: backendApi.Batch | null) {
+          if (!b?.id) return 0;
+          try {
+            const res = await backendApi.getBatchStats(b.id);
+            if (typeof res?.stats?.edition?.claimed_units === 'number') {
+              return res.stats.edition.claimed_units;
+            }
+          } catch (err) {
+            console.warn('Could not fetch authoritative batch stats:', err);
           }
-
-          // 1. Check on-chain batch escrow vault directly
-          if (b?.id && b.chain_status === 'initialized') {
-            try {
-              const escRes = await backendApi.getBatchEscrow(b.id);
-              if (escRes?.escrow?.total_deposited) {
-                const netDeposited = BigInt(escRes.escrow.total_deposited) - BigInt(escRes.escrow.total_cancelled || 0);
-                const unitLamports = b.pricing?.unit_price_lamports ? BigInt(b.pricing.unit_price_lamports) : BigInt(0);
-                if (unitLamports > BigInt(0)) {
-                  const chainUnits = Number(netDeposited / unitLamports);
-                  if (chainUnits > count) count = chainUnits;
-                }
-              }
-            } catch (_) {}
-          }
-
-          // 2. Aggregate local cache orders
-          if (typeof window !== 'undefined') {
-            try {
-              const localOrders = JSON.parse(localStorage.getItem('circuit_orders') || '[]');
-              const matchedLocal = localOrders.filter((o: any) =>
-                (o.drop_id === edId || o.batch_id === b?.id) && !o.cancelled
-              );
-              const localUnits = matchedLocal.reduce((acc: number, curr: any) => acc + (curr.quantity || 1), 0);
-              if (localUnits > count) count = localUnits;
-            } catch (_) {}
-          }
-
-          return count;
+          return 0;
         }
 
         // Fetch Live SOL Price via resilient multi-source oracle cascade
@@ -259,8 +229,8 @@ function DropPageContent() {
           setSelectedLocationId('');
         }
 
-        // Now resolve supply count using the batch and local orders
-        const initialCount = await resolveMintedCount(activeEdition.id, resolvedBatch);
+        // Resolve authoritative supply count from public DB stats
+        const initialCount = await resolveMintedCount(resolvedBatch);
         if (isMounted) setMintedCount(initialCount);
       } catch (err) {
         console.error('Error fetching dynamic drop details:', err);
@@ -275,47 +245,33 @@ function DropPageContent() {
 
     loadDropData();
 
-    // ── Silent background stock sync: polls count only, NEVER reloads page ──
-    const interval = setInterval(async () => {
-      const currentId = requestedEditionId || edition?.id;
-      if (!currentId) return;
-      try {
-        let count = 0;
-        if (selectedBatch?.id && selectedBatch.chain_status === 'initialized') {
-          try {
-            const escRes = await backendApi.getBatchEscrow(selectedBatch.id);
-            if (escRes?.escrow?.total_deposited) {
-              const netDeposited = BigInt(escRes.escrow.total_deposited) - BigInt(escRes.escrow.total_cancelled || 0);
-              const unitLamports = selectedBatch.pricing?.unit_price_lamports ? BigInt(selectedBatch.pricing.unit_price_lamports) : BigInt(0);
-              if (unitLamports > BigInt(0)) {
-                count = Math.max(count, Number(netDeposited / unitLamports));
-              }
-            }
-          } catch (_) {}
-        }
-        if (typeof window !== 'undefined') {
-          try {
-            const localOrders = JSON.parse(localStorage.getItem('circuit_orders') || '[]');
-            const matchedLocal = localOrders.filter((o: any) =>
-              (o.drop_id === currentId || o.batch_id === selectedBatch?.id) && !o.cancelled
-            );
-            const localUnits = matchedLocal.reduce((acc: number, curr: any) => acc + (curr.quantity || 1), 0);
-            count = Math.max(count, localUnits);
-          } catch (_) {}
-        }
-        if (isMounted && count > 0) {
-          setMintedCount(prev => Math.max(prev, count));
-        }
-      } catch {
-        // Silent error
-      }
-    }, 15000);
-
     return () => {
       isMounted = false;
-      clearInterval(interval);
     };
   }, [requestedEditionId]);
+
+  // ── Live authoritative stock sync (runs on batch change + every 15s, no localStorage pollution) ──
+  useEffect(() => {
+    const batchId = selectedBatch?.id;
+    if (!batchId) return;
+    let active = true;
+
+    const syncStock = async () => {
+      try {
+        const res = await backendApi.getBatchStats(batchId);
+        if (active && typeof res?.stats?.edition?.claimed_units === 'number') {
+          setMintedCount(res.stats.edition.claimed_units);
+        }
+      } catch (_) {}
+    };
+
+    syncStock();
+    const interval = setInterval(syncStock, 15000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [selectedBatch?.id]);
 
   // Recalculate price when size updates
   useEffect(() => {
