@@ -331,8 +331,16 @@ function DropPageContent() {
 
   const activeEdition = edition;
   const maxSupply = activeEdition?.max_supply || 0;
+  const remainingUnits = Math.max(0, maxSupply - mintedCount);
   const isSoldOut = activeEdition ? mintedCount >= maxSupply : false;
   const fillPercent = maxSupply > 0 ? Math.min(100, (mintedCount / maxSupply) * 100) : 0;
+
+  // Clamp selected quantity if remaining stock shrinks
+  useEffect(() => {
+    if (remainingUnits > 0 && quantity > remainingUnits) {
+      setQuantity(remainingUnits);
+    }
+  }, [remainingUnits, quantity]);
   const isExpired = Boolean(
     selectedBatch && (
       selectedBatch.sales_window_status === 'closed' ||
@@ -376,6 +384,12 @@ function DropPageContent() {
     if (isNotOpenYet && selectedBatch?.opens_at) {
       const openTimeStr = new Date(selectedBatch.opens_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       showToast('Not Open Yet', `This drop opens at ${openTimeStr}.`);
+      return;
+    }
+
+    if (remainingUnits <= 0 || quantity > remainingUnits) {
+      showToast('Insufficient Stock', `Only ${remainingUnits} unit${remainingUnits === 1 ? '' : 's'} remaining for this drop.`);
+      if (remainingUnits > 0) setQuantity(remainingUnits);
       return;
     }
 
@@ -1275,21 +1289,28 @@ function DropPageContent() {
             <div className="flex flex-col gap-3">
               <span className="text-[0.65rem] text-[#666] uppercase tracking-[0.12em] font-bold">Quantity</span>
               <div className="flex items-center gap-4">
-                <button 
+                <button
                   onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                  className="w-10 h-10 rounded-full border border-white/10 flex items-center justify-center hover:bg-white/5 transition-colors"
+                  disabled={quantity <= 1 || isSoldOut || isExpired}
+                  className="w-10 h-10 rounded-full border border-white/10 flex items-center justify-center hover:bg-white/5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                   type="button"
                 >
                   <span className="text-white text-lg">−</span>
                 </button>
                 <span className="text-lg font-bold min-w-[20px] text-center">{quantity}</span>
-                <button 
-                  onClick={() => setQuantity(quantity + 1)}
-                  className="w-10 h-10 rounded-full border border-white/10 flex items-center justify-center hover:bg-white/5 transition-colors"
+                <button
+                  onClick={() => setQuantity(Math.min(Math.max(1, remainingUnits), quantity + 1))}
+                  disabled={isSoldOut || isExpired || quantity >= remainingUnits}
+                  className="w-10 h-10 rounded-full border border-white/10 flex items-center justify-center hover:bg-white/5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                   type="button"
                 >
                   <span className="text-white text-lg">+</span>
                 </button>
+                {remainingUnits > 0 && quantity >= remainingUnits && (
+                  <span className="text-[0.65rem] font-mono text-amber-400">
+                    Max {remainingUnits} available
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1375,7 +1396,7 @@ function DropPageContent() {
               <button
                 className={`btn-circuit w-full ${txState === 'signing' || isVerifyingStock ? 'signing' : ''} ${isExpired || isNotOpenYet || isSoldOut || activeEdition.published === false || batches.length === 0 ? '!bg-[#111] !text-[#555] !border-white/10' : ''}`}
                 onClick={!isExpired && !isNotOpenYet && activeEdition.published !== false && batches.length > 0 ? handleOrder : undefined}
-                disabled={txState === 'signing' || isVerifyingStock || isExpired || isNotOpenYet || isSoldOut || activeEdition.published === false || batches.length === 0}
+                disabled={txState === 'signing' || isVerifyingStock || isExpired || isNotOpenYet || isSoldOut || quantity > remainingUnits || activeEdition.published === false || batches.length === 0}
               >
                 <span>
                   {isVerifyingStock ? 'Checking stock...' :
