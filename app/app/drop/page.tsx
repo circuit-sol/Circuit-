@@ -330,10 +330,15 @@ function DropPageContent() {
   }, [selectedSize, edition]);
 
   const activeEdition = edition;
-  const maxSupply = activeEdition?.max_supply || 0;
-  const remainingUnits = Math.max(0, maxSupply - mintedCount);
-  const isSoldOut = activeEdition ? mintedCount >= maxSupply : false;
-  const fillPercent = maxSupply > 0 ? Math.min(100, (mintedCount / maxSupply) * 100) : 0;
+  const maxSupply = Number(activeEdition?.max_supply) || 0;
+  const remainingUnits = Math.max(0, maxSupply - (Number(mintedCount) || 0));
+  const isSoldOut = activeEdition ? (Number(mintedCount) || 0) >= maxSupply : false;
+  const fillPercent = maxSupply > 0 ? Math.min(100, ((Number(mintedCount) || 0) / maxSupply) * 100) : 0;
+
+  // Reset quantity to 1 when switching edition or batch
+  useEffect(() => {
+    setQuantity(1);
+  }, [activeEdition?.id, selectedBatch?.id]);
 
   // Clamp selected quantity if remaining stock shrinks
   useEffect(() => {
@@ -1290,7 +1295,7 @@ function DropPageContent() {
               <span className="text-[0.65rem] text-[#666] uppercase tracking-[0.12em] font-bold">Quantity</span>
               <div className="flex items-center gap-4">
                 <button
-                  onClick={() => setQuantity(Math.max(1, quantity - 1))}
+                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                   disabled={quantity <= 1 || isSoldOut || isExpired}
                   className="w-10 h-10 rounded-full border border-white/10 flex items-center justify-center hover:bg-white/5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                   type="button"
@@ -1299,7 +1304,7 @@ function DropPageContent() {
                 </button>
                 <span className="text-lg font-bold min-w-[20px] text-center">{quantity}</span>
                 <button
-                  onClick={() => setQuantity(Math.min(Math.max(1, remainingUnits), quantity + 1))}
+                  onClick={() => setQuantity((q) => Math.min(Math.max(1, remainingUnits), q + 1))}
                   disabled={isSoldOut || isExpired || quantity >= remainingUnits}
                   className="w-10 h-10 rounded-full border border-white/10 flex items-center justify-center hover:bg-white/5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                   type="button"
