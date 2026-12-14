@@ -435,29 +435,29 @@ export async function executeVerifiedCancel(
 
   onStepChange?.('sign');
   const tx = Transaction.from(Buffer.from(intent.transaction_base64, 'base64'));
-  const originalMsgBase64 = Buffer.from(tx.serializeMessage()).toString('base64');
   const signedTx = await signTransaction(tx);
-  const signedMsgBase64 = Buffer.from(signedTx.serializeMessage()).toString('base64');
 
-  // If Phantom (or another wallet) injected ComputeBudget priority-fee instructions
-  // into the un-cosigned cancel transaction, the serialized message bytes differ from
-  // intent.message_base64 and /api/chain/intents/:id/submit rejects with TRANSACTION_MISMATCH.
-  // Broadcast the valid signed cancel tx directly to Solana, then sync the order in Supabase
-  // via GET /api/chain/orders/:id (which runs syncOrder from the live on-chain OrderReceipt).
-  if (signedMsgBase64 !== originalMsgBase64) {
-    onStepChange?.('submit');
-    const connection = new Connection(RPC_ENDPOINT, 'confirmed');
-    const signature = await connection.sendRawTransaction(signedTx.serialize(), {
-      skipPreflight: false,
-      preflightCommitment: 'confirmed',
-      maxRetries: 3,
-    });
+  // Cancel transactions are buyer-signed only (not platform co-signed), so wallets like
+  // Phantom inject ComputeBudget instructions or re-serialize the message bytes, which
+  // causes /api/chain/intents/:id/submit & /confirm to reject with TRANSACTION_MISMATCH.
+  // Broadcast the signed cancel_order transaction directly to Solana, confirm it on-chain,
+  // and sync the cancelled OrderReceipt into Supabase via GET /api/chain/orders/:id.
+  onStepChange?.('submit');
+  const connection = new Connection(RPC_ENDPOINT, 'confirmed');
+  const rawTx = signedTx.serialize({ requireAllSignatures: false });
+  const signature = await connection.sendRawTransaction(rawTx, {
+    skipPreflight: false,
+    preflightCommitment: 'confirmed',
+    maxRetries: 3,
+  });
 
-    onStepChange?.('confirm');
+  onStepChange?.('confirm');
+  const blockhash = signedTx.recentBlockhash || tx.recentBlockhash;
+  if (blockhash && intent.last_valid_block_height) {
     const confirmation = await connection.confirmTransaction(
       {
         signature,
-        blockhash: signedTx.recentBlockhash || tx.recentBlockhash!,
+        blockhash,
         lastValidBlockHeight: intent.last_valid_block_height,
       },
       'confirmed'
@@ -465,70 +465,36 @@ export async function executeVerifiedCancel(
     if (confirmation.value.err) {
       throw new Error(`On-chain cancellation failed: ${JSON.stringify(confirmation.value.err)}`);
     }
-
-    // Sync the cancelled state into Supabase via GET /api/chain/orders/:id once finalized
-    let syncedOrder: backendApi.ChainOrder | undefined;
-    for (let i = 0; i < 15; i++) {
-      try {
-        const res = await backendApi.getChainOrderById(orderId);
-        if (res?.order) {
-          syncedOrder = res.order;
-          if (res.order.cancelled) break;
-        }
-      } catch {
-        // Keep polling while slot reaches finalized
-      }
-      await new Promise((resolve) => setTimeout(resolve, 2500));
+  } else {
+    const confirmation = await connection.confirmTransaction(signature, 'confirmed');
+    if (confirmation.value.err) {
+      throw new Error(`On-chain cancellation failed: ${JSON.stringify(confirmation.value.err)}`);
     }
-
-    return {
-      status: 'confirmed' as const,
-      intent_id: intent.intent_id,
-      signature,
-      solscanUrl: solscanTxUrl(signature),
-      order: syncedOrder,
-    };
   }
 
-  onStepChange?.('submit');
-  const signedBase64 = Buffer.from(signedTx.serialize({ requireAllSignatures: false })).toString('base64');
-  const submitRes = await backendApi.submitChainIntent(intent.intent_id, signedBase64);
-  const signature = submitRes.signature;
-
-  onStepChange?.('confirm');
-  let retries = 0;
-  const maxRetries = 25;
-  while (retries < maxRetries) {
+  // Sync the cancelled state into Supabase via GET /api/chain/orders/:id (runs syncOrder
+  // from the live on-chain OrderReceipt once finalized — never checks intent.message_base64).
+  let syncedOrder: backendApi.ChainOrder | undefined;
+  for (let i = 0; i < 15; i++) {
     try {
-      const confirmRes = await backendApi.confirmChainIntent(intent.intent_id, signature);
-      if (confirmRes.status === 'confirmed') {
-        return {
-          ...confirmRes,
-          signature,
-          solscanUrl: solscanTxUrl(signature),
-        };
+      const res = await backendApi.getChainOrderById(orderId);
+      if (res?.order) {
+        syncedOrder = res.order;
+        if (res.order.cancelled) break;
       }
-      retries++;
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-    } catch (err: any) {
-      const status = err?.status;
-      // Retry while Solana Devnet finalizes the transaction (HTTP 202 / retry_after_seconds)
-      if (status === 202 || err?.retry_after_seconds || err?.error === 'TRANSACTION_NOT_FINALIZED' || err?.error === 'CHAIN_ACCOUNT_NOT_FINALIZED') {
-        if (retries >= maxRetries - 1) throw err;
-        const delay = Math.max(2000, (Number(err?.retry_after_seconds) || 3) * 1000);
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        retries++;
-        continue;
-      }
-      // Do not retry auth or terminal 4xx client errors
-      if (status === 400 || status === 401 || status === 403 || status === 404 || retries >= maxRetries - 1) {
-        throw err;
-      }
-      retries++;
-      await new Promise((resolve) => setTimeout(resolve, 2500));
+    } catch {
+      // Keep polling while slot reaches finalized
     }
+    await new Promise((resolve) => setTimeout(resolve, 2500));
   }
-  throw new Error('Cancellation confirmation timed out while waiting for Solana finalization. Please refresh your passport to verify refund status.');
+
+  return {
+    status: 'confirmed' as const,
+    intent_id: intent.intent_id,
+    signature,
+    solscanUrl: solscanTxUrl(signature),
+    order: syncedOrder,
+  };
 }
 
 /**
