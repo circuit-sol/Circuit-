@@ -496,10 +496,20 @@ export interface CreatorBrandProfile {
 export function saveCreatorBrandProfile(brandId: string, profile: Omit<CreatorBrandProfile, 'brand_id' | 'updated_at'>) {
   if (typeof window === 'undefined' || !brandId) return;
   try {
-    const existing = getCreatorBrandProfile(brandId) || {};
+    const existing = getCreatorBrandProfile(brandId) || ({} as Partial<CreatorBrandProfile>);
+    // Avoid overwriting previously saved defaults with empty strings (e.g. when saving a Step 1 draft)
+    const cleaned: Partial<CreatorBrandProfile> = {};
+    for (const [key, val] of Object.entries(profile)) {
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (trimmed) (cleaned as any)[key] = trimmed;
+      } else if (val !== undefined) {
+        (cleaned as any)[key] = val;
+      }
+    }
     const merged: CreatorBrandProfile = {
       ...existing,
-      ...profile,
+      ...cleaned,
       brand_id: brandId,
       updated_at: new Date().toISOString(),
     };
@@ -518,7 +528,7 @@ export function getCreatorBrandProfile(brandId?: string): CreatorBrandProfile | 
 
 /**
  * Resolves reusable creator/brand defaults for a new drop:
- * 1. Saved brand profile in localStorage
+ * 1. Saved brand profile in localStorage (non-empty fields)
  * 2. Fallback to the creator's most recent edition & batch from the database
  */
 export function resolveCreatorDefaults(
@@ -550,17 +560,17 @@ export function resolveCreatorDefaults(
 
   return {
     brand_id: brandId || '',
-    instagram: saved?.instagram ?? latestSocials?.instagram ?? '',
-    twitter: saved?.twitter ?? latestSocials?.twitter ?? '',
-    whatsapp: saved?.whatsapp ?? latestSocials?.whatsapp ?? '',
-    support_email: saved?.support_email ?? latestSocials?.support_email ?? '',
-    pickup_name: saved?.pickup_name ?? loc?.name ?? '',
-    pickup_address: saved?.pickup_address ?? addressParts[0] ?? '',
-    pickup_city: saved?.pickup_city ?? loc?.city ?? addressParts[1] ?? '',
-    pickup_country: saved?.pickup_country ?? loc?.country ?? addressParts[2] ?? '',
-    pickup_instructions: saved?.pickup_instructions ?? loc?.instructions ?? '',
+    instagram: saved?.instagram || latestSocials?.instagram || '',
+    twitter: saved?.twitter || latestSocials?.twitter || '',
+    whatsapp: saved?.whatsapp || latestSocials?.whatsapp || '',
+    support_email: saved?.support_email || latestSocials?.support_email || '',
+    pickup_name: saved?.pickup_name || loc?.name || '',
+    pickup_address: saved?.pickup_address || addressParts[0] || '',
+    pickup_city: saved?.pickup_city || loc?.city || addressParts[1] || '',
+    pickup_country: saved?.pickup_country || loc?.country || addressParts[2] || '',
+    pickup_instructions: saved?.pickup_instructions || loc?.instructions || '',
     allows_delivery: saved?.allows_delivery ?? latestEdition?.allows_delivery ?? latestDelivery?.allows_delivery ?? false,
     delivery_fee_usd: saved?.delivery_fee_usd ?? latestEdition?.delivery_fee_usd ?? latestDelivery?.delivery_fee_usd ?? 0,
-    delivery_notes: saved?.delivery_notes ?? latestEdition?.delivery_notes ?? latestDelivery?.delivery_notes ?? '',
+    delivery_notes: saved?.delivery_notes || latestEdition?.delivery_notes || latestDelivery?.delivery_notes || '',
   };
 }
