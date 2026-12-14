@@ -10,6 +10,7 @@ import * as backendApi from '@/lib/backendApi';
 import {
   parseError,
   executeVerifiedPurchase,
+  fetchOnChainSoldUnits,
 } from '@/lib/solana-service';
 import {
   solscanTxUrl,
@@ -157,18 +158,19 @@ function DropPageContent() {
           setComputedPrice(Number(activeEdition.price_usd || 0));
         }
 
-        // Authoritative public stock count from Supabase (same for every user & browser)
-        async function resolveMintedCount(b: backendApi.Batch | null) {
-          if (!b?.id) return 0;
+        // Authoritative public stock count directly from Solana OrderReceipt PDAs
+        // (same for every user, browser, and device; excludes cancelled orders)
+        async function resolveMintedCount(batchList: backendApi.Batch[]) {
+          const vaults = batchList
+            .map((b) => b.chain_vault_address)
+            .filter((v): v is string => typeof v === 'string' && v.length > 0);
+          if (vaults.length === 0) return 0;
           try {
-            const res = await backendApi.getBatchStats(b.id);
-            if (typeof res?.stats?.edition?.claimed_units === 'number') {
-              return res.stats.edition.claimed_units;
-            }
+            return await fetchOnChainSoldUnits(vaults);
           } catch (err) {
-            console.warn('Could not fetch authoritative batch stats:', err);
+            console.warn('Could not fetch on-chain sold units:', err);
+            return 0;
           }
-          return 0;
         }
 
         // Fetch Live SOL Price via resilient multi-source oracle cascade
@@ -182,16 +184,16 @@ function DropPageContent() {
         }
 
         // Fetch batches for this edition
-        let resolvedBatch: backendApi.Batch | null = null;
+        let resolvedBatches: backendApi.Batch[] = [];
         try {
           const batchRes = await backendApi.getPublicBatches(activeEdition.id);
           if (!isMounted) return;
           if (batchRes?.batches && batchRes.batches.length > 0) {
+            resolvedBatches = batchRes.batches;
             setBatches(batchRes.batches);
             const openBatch = batchRes.batches.find(
               (b) => b.sales_window_status !== 'closed' && (!b.closes_at || new Date(b.closes_at).getTime() > Date.now())
             ) || batchRes.batches[0];
-            resolvedBatch = openBatch;
             setSelectedBatch(openBatch);
             if (openBatch.pickup_locations?.length > 0) {
               setSelectedLocationId(openBatch.pickup_locations[0].id || 'loc-1');
@@ -202,21 +204,21 @@ function DropPageContent() {
               const myBatchRes = await backendApi.getMyBatches({ editionId: activeEdition.id });
               if (!isMounted) return;
               if (myBatchRes?.batches && myBatchRes.batches.length > 0) {
+                resolvedBatches = myBatchRes.batches;
                 setBatches(myBatchRes.batches);
-                resolvedBatch = myBatchRes.batches[0];
                 setSelectedBatch(myBatchRes.batches[0]);
                 if (myBatchRes.batches[0].pickup_locations?.length > 0) {
                   setSelectedLocationId(myBatchRes.batches[0].pickup_locations[0].id || 'loc-1');
                 }
               } else {
                 setBatches([]);
-                resolvedBatch = null;
+                resolvedBatches = [];
                 setSelectedBatch(null);
                 setSelectedLocationId('');
               }
             } catch {
               setBatches([]);
-              resolvedBatch = null;
+              resolvedBatches = [];
               setSelectedBatch(null);
               setSelectedLocationId('');
             }
@@ -224,13 +226,13 @@ function DropPageContent() {
         } catch (e) {
           console.warn('Could not fetch batches for edition:', e);
           setBatches([]);
-          resolvedBatch = null;
+          resolvedBatches = [];
           setSelectedBatch(null);
           setSelectedLocationId('');
         }
 
-        // Resolve authoritative supply count from public DB stats
-        const initialCount = await resolveMintedCount(resolvedBatch);
+        // Resolve authoritative supply count directly from Solana on-chain OrderReceipt PDAs
+        const initialCount = await resolveMintedCount(resolvedBatches);
         if (isMounted) setMintedCount(initialCount);
       } catch (err) {
         console.error('Error fetching dynamic drop details:', err);
@@ -250,19 +252,26 @@ function DropPageContent() {
     };
   }, [requestedEditionId]);
 
-  // ── Live authoritative stock sync (runs on batch change + every 15s, no localStorage pollution) ──
+  // ── Live authoritative on-chain stock sync (runs on batch change + every 15s) ──
+  const vaultKeyList = batches
+    .map((b) => b.chain_vault_address)
+    .filter((v): v is string => typeof v === 'string' && v.length > 0)
+    .join(',');
+
   useEffect(() => {
-    const batchId = selectedBatch?.id;
-    if (!batchId) return;
+    if (!vaultKeyList) return;
+    const vaults = vaultKeyList.split(',');
     let active = true;
 
     const syncStock = async () => {
       try {
-        const res = await backendApi.getBatchStats(batchId);
-        if (active && typeof res?.stats?.edition?.claimed_units === 'number') {
-          setMintedCount(res.stats.edition.claimed_units);
+        const soldUnits = await fetchOnChainSoldUnits(vaults);
+        if (active) {
+          setMintedCount(soldUnits);
         }
-      } catch (_) {}
+      } catch (_) {
+        // Keep last known count on transient RPC hiccup
+      }
     };
 
     syncStock();
@@ -271,7 +280,7 @@ function DropPageContent() {
       active = false;
       clearInterval(interval);
     };
-  }, [selectedBatch?.id]);
+  }, [vaultKeyList]);
 
   // Recalculate price when size updates
   useEffect(() => {
@@ -389,25 +398,32 @@ function DropPageContent() {
     setTxResult({});
 
     try {
-      // 0. JIT Stock Availability Check right when buyer clicks Preorder
+      // 0. JIT Stock Availability Check directly from Solana on-chain OrderReceipt PDAs
       try {
-        if (selectedBatch?.id) {
-          const res = await backendApi.getBatchStats(selectedBatch.id);
-          if (typeof res?.stats?.edition?.claimed_units === 'number') {
-            const currentClaimed = res.stats.edition.claimed_units;
-            setMintedCount(currentClaimed);
-            const totalMax = res.stats.max_supply || activeEdition.max_supply || 0;
-            if (totalMax > 0 && currentClaimed + quantity > totalMax) {
-              showToast('Sold Out', 'Sorry! This drop has insufficient capacity remaining.');
-              setTxState('soldout');
-              setIsVerifyingStock(false);
-              processingRef.current = false;
-              return;
-            }
+        const vaults = batches
+          .map((b) => b.chain_vault_address)
+          .filter((v): v is string => typeof v === 'string' && v.length > 0);
+        if (vaults.length > 0) {
+          const currentClaimed = await fetchOnChainSoldUnits(vaults);
+          setMintedCount(currentClaimed);
+          const totalMax = Number(activeEdition.max_supply) || 0;
+          if (totalMax > 0 && currentClaimed + quantity > totalMax) {
+            const left = Math.max(0, totalMax - currentClaimed);
+            showToast(
+              left === 0 ? 'Sold Out' : 'Insufficient Stock',
+              left === 0
+                ? 'Sorry! This drop just sold out.'
+                : `Only ${left} unit${left === 1 ? '' : 's'} left in this drop.`
+            );
+            setTxState(left === 0 ? 'soldout' : 'idle');
+            if (left > 0) setQuantity(left);
+            setIsVerifyingStock(false);
+            processingRef.current = false;
+            return;
           }
         }
       } catch {
-        // Non-blocking fallback
+        // Non-blocking fallback on transient RPC error
       }
       setIsVerifyingStock(false);
 

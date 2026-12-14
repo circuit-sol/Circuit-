@@ -143,8 +143,19 @@ function PassportContent() {
     }
   };
 
+  const isCollectionStarted = Boolean(
+    (batch?.release_at && Date.now() >= new Date(batch.release_at).getTime()) ||
+    edition?.fulfillment_status === 'ready_for_collection' ||
+    edition?.fulfillment_status === 'fulfilled'
+  );
+
   const handleConfirmCollection = async () => {
     if (!order) return;
+    if (!isCollectionStarted) {
+      const releaseStr = batch?.release_at ? new Date(batch.release_at).toLocaleDateString() : 'the scheduled release date';
+      showToast('Collection Not Open', `Item collection has not started yet. Pickup opens on ${releaseStr}.`);
+      return;
+    }
     setConfirmingReceipt(true);
     try {
       try {
@@ -1123,8 +1134,8 @@ function PassportContent() {
                 </div>
               )}
 
-              {/* Buyer In-Person Pickup Collection Confirmation (Decoupled from Payout) */}
-              {!order.cancelled && status !== 'delivered' && status !== 'collected' && (
+              {/* Buyer In-Person Pickup Collection Confirmation (only shown once collection has started) */}
+              {!order.cancelled && status !== 'delivered' && status !== 'collected' && isCollectionStarted && (
                 <div className="card-glass p-6 border-emerald-500/30 bg-emerald-500/[0.04] rounded-2xl flex flex-col gap-3 animate-fade-in">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 font-mono">In-Person Collection</span>

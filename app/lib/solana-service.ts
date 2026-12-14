@@ -679,6 +679,56 @@ export async function fetchDropsUpgradeAuthority(): Promise<string | null> {
   }
 }
 
+/**
+ * Reads the exact total active (non-cancelled) units purchased across one or more
+ * on-chain BatchVault addresses directly from Solana OrderReceipt PDAs.
+ *
+ * OrderReceipt layout (circuit-escrow):
+ *   0..8   : Anchor discriminator
+ *   8      : version (u8)
+ *   9..41  : vault (Pubkey)
+ *   41..57 : order_id ([u8; 16])
+ *   57..89 : buyer (Pubkey)
+ *   89..105: pickup_location_id ([u8; 16])
+ *   105..109: quantity (u32 LE)
+ *   109..141: amount_paid, refunded_lamports, purchased_at, cancel_until (4 x 8 bytes)
+ *   141    : cancelled (bool)
+ *   142    : bump (u8)
+ *   Total  : 143 bytes
+ */
+export async function fetchOnChainSoldUnits(vaultAddresses: string[]): Promise<number> {
+  const uniqueVaults = Array.from(new Set(vaultAddresses.filter((v) => typeof v === 'string' && v.trim().length > 0)));
+  if (uniqueVaults.length === 0) return 0;
+
+  const connection = new Connection(RPC_ENDPOINT, 'confirmed');
+  const programId = new PublicKey(ESCROW_PROGRAM_ID);
+
+  const counts = await Promise.all(
+    uniqueVaults.map(async (vaultAddr) => {
+      // Validate public key before querying
+      const vaultKey = new PublicKey(vaultAddr).toBase58();
+      const accounts = await connection.getProgramAccounts(programId, {
+        filters: [
+          { dataSize: 143 },
+          { memcmp: { offset: 9, bytes: vaultKey } },
+        ],
+      });
+      let units = 0;
+      for (const acct of accounts) {
+        const data = acct.account.data;
+        if (data.length < 143) continue;
+        const cancelled = data[141] !== 0;
+        if (cancelled) continue;
+        const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        units += view.getUint32(105, true);
+      }
+      return units;
+    })
+  );
+
+  return counts.reduce((sum, n) => sum + n, 0);
+}
+
 // ── Demo Controls ────────────────────────────────────────────────────
 
 export function resetState(): void {
