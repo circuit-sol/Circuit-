@@ -36,9 +36,15 @@ export default function ConfirmPage() {
   const processingRef = useRef(false);
   const router = useRouter();
 
-  const passportUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/passport?order=${latestOrder?.id || ''}`
-    : `https://circuit.fashion/passport?order=${latestOrder?.id || ''}`;
+  const passportUrl = (() => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://www.circuit.fashion';
+    const params = new URLSearchParams();
+    if (latestOrder?.id) params.set('order', String(latestOrder.id));
+    if (latestOrder?.order_address) params.set('pda', String(latestOrder.order_address));
+    const edId = activeEdition?.id || latestOrder?.edition_id || latestOrder?.drop_id;
+    if (edId) params.set('edition', String(edId));
+    return `${origin}/passport?${params.toString()}`;
+  })();
 
   const handleDownloadQR = () => {
     const canvas = document.getElementById('confirm-garment-qr') as HTMLCanvasElement;

@@ -7,7 +7,7 @@ import { useWallet } from '@solana/wallet-adapter-react';
 import { getEditionById, getUserOrders, updateOrderStatusLifecycle } from '@/lib/db';
 import { useAuth } from '@/lib/auth-context';
 import * as backendApi from '@/lib/backendApi';
-import { executeVerifiedCancel, parseError } from '@/lib/solana-service';
+import { executeVerifiedCancel, fetchOnChainOrderReceipt, parseError } from '@/lib/solana-service';
 import { solscanTxUrl, solanaExplorerTxUrl, solanaExplorerAccountUrl, formatSerialNumber, resolveUniqueOrderSerials, truncateAddress } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import Image from 'next/image';
@@ -31,6 +31,8 @@ export interface WardrobePiece {
 function PassportContent() {
   const searchParams = useSearchParams();
   const orderIdParam = searchParams.get('order') || searchParams.get('orderId');
+  const pdaParam = searchParams.get('pda');
+  const editionParam = searchParams.get('edition');
   const [orderId, setOrderId] = useState<string | null>(orderIdParam);
   const [wardrobe, setWardrobe] = useState<WardrobePiece[]>([]);
   const [order, setOrder] = useState<any>(null);
@@ -128,9 +130,16 @@ function PassportContent() {
     showToast('✓ QR Downloaded', 'Authenticity label image saved to your device.');
   };
 
-  const passportUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/passport?order=${order?.id || ''}${order?.unit_index ? `&unit=${order.unit_index}` : ''}`
-    : `https://circuit.fashion/passport?order=${order?.id || ''}`;
+  const passportUrl = (() => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://www.circuit.fashion';
+    const params = new URLSearchParams();
+    if (order?.id) params.set('order', String(order.id));
+    if (order?.order_address) params.set('pda', String(order.order_address));
+    const edId = edition?.id || order?.edition_id || order?.drop_id;
+    if (edId) params.set('edition', String(edId));
+    if (order?.unit_index) params.set('unit', String(order.unit_index));
+    return `${origin}/passport?${params.toString()}`;
+  })();
 
   const handleSelectPiece = (piece: WardrobePiece) => {
     setOrderId(piece.id);
@@ -325,9 +334,9 @@ function PassportContent() {
       try {
         setLoading(true);
 
-        // GATING: If user is neither signed in nor querying a specific orderId via URL parameter,
+        // GATING: If user is neither signed in nor querying a specific order/PDA via URL parameter,
         // they have 0 accessible wardrobe items. Immediately present the authentication state.
-        if (!isSignedIn && !orderIdParam) {
+        if (!isSignedIn && !orderIdParam && !pdaParam) {
           setWardrobe([]);
           setOrder(null);
           setBatch(null);
@@ -384,7 +393,7 @@ function PassportContent() {
         };
 
         // 1. If explicit orderIdParam in URL, attempt direct lookup first
-        if (orderIdParam) {
+        if (orderIdParam && isSignedIn) {
           try {
             const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
             if (uuidRegex.test(orderIdParam)) {
@@ -399,6 +408,35 @@ function PassportContent() {
             }
           } catch (e) {
             console.warn('Direct orderIdParam lookup notice:', e);
+          }
+        }
+
+        // 1b. Public On-Chain QR Verification: read OrderReceipt PDA directly from Solana Devnet
+        //     (works for anyone scanning a QR code — no login required, zero PII exposed)
+        if (pdaParam) {
+          try {
+            const receipt = await fetchOnChainOrderReceipt(pdaParam);
+            if (receipt) {
+              addOrMergeOrder({
+                id: orderIdParam || receipt.orderAddress,
+                order_address: receipt.orderAddress,
+                vault_address: receipt.vaultAddress,
+                buyer_wallet: receipt.buyerWallet,
+                quantity: receipt.quantity,
+                amount_lamports: receipt.amountLamports,
+                refunded_lamports: receipt.refundedLamports,
+                purchased_at: receipt.purchasedAt,
+                created_at: receipt.purchasedAt,
+                cancel_until: receipt.cancelUntil,
+                cancelled: receipt.cancelled,
+                status: receipt.cancelled ? 'cancelled' : 'pending',
+                drop_id: editionParam || undefined,
+                edition_id: editionParam || undefined,
+                is_public_verified: true,
+              });
+            }
+          } catch (e) {
+            console.warn('Public on-chain OrderReceipt lookup notice:', e);
           }
         }
 
@@ -593,7 +631,7 @@ function PassportContent() {
     return () => {
       isCancelled = true;
     };
-  }, [orderIdParam, isSignedIn, user?.walletAddress, user?.email]);
+  }, [orderIdParam, pdaParam, editionParam, isSignedIn, user?.walletAddress, user?.email]);
 
   const [serverSkewMs, setServerSkewMs] = useState(0);
 
@@ -742,28 +780,68 @@ function PassportContent() {
   const isMinted = ['produced', 'shipped', 'delivered'].includes(status);
   const activeEdition = edition || null;
 
+  const isOrderOwner = Boolean(
+    isSignedIn &&
+    user?.walletAddress &&
+    (!order?.buyer_wallet || user.walletAddress.toLowerCase() === String(order.buyer_wallet).toLowerCase())
+  );
+
   return (
     <div className="min-h-[calc(100vh-68px)] flex flex-col bg-black text-white selection:bg-white selection:text-black overflow-x-hidden">
       <main className="flex-1 flex flex-col py-4 sm:py-6">
         <div className="section-container">
-          
-          {/* Header & Digital Wardrobe Selector */}
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4 relative z-10">
-            <div className="flex items-center gap-3">
-              <span className="text-[0.65rem] uppercase tracking-[0.2em] text-white/50 font-mono">Digital Wardrobe</span>
-              <span className="text-[0.6rem] font-mono px-2.5 py-0.5 rounded-full bg-white/10 text-white/90 border border-white/10">
-                {wardrobe.length} {wardrobe.length === 1 ? 'Piece' : 'Pieces'}
-              </span>
-            </div>
-            <div className="flex items-center gap-3">
-              <a href="/passport/history" className="btn-outline-circuit py-2 px-5 text-[0.65rem] border-white/10 hover:border-white/30 text-white/80 hover:text-white transition-all">
-                Full Order Archive ➔
-              </a>
-            </div>
-          </div>
 
-          {/* Interactive Multi-Drop Digital Wardrobe Grid (No Horizontal Scrolling) */}
-          {wardrobe.length > 1 && (
+          {/* Public Read-Only Verification Banner (shown when anyone other than the buyer scans the QR) */}
+          {!isOrderOwner && (
+            <div className={`mb-4 p-3.5 sm:p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
+              order.cancelled
+                ? 'bg-red-500/10 border-red-500/30'
+                : 'bg-emerald-500/10 border-emerald-500/30'
+            }`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${order.cancelled ? 'bg-red-400' : 'bg-emerald-400 animate-pulse'}`} />
+                <div className="text-xs">
+                  <span className={`font-bold uppercase tracking-wider font-mono block ${order.cancelled ? 'text-red-300' : 'text-emerald-300'}`}>
+                    {order.cancelled
+                      ? 'Verified on Solana · Order Cancelled & Refunded'
+                      : 'Verified Authentic on Solana · Read-Only Public Certificate'}
+                  </span>
+                  <span className="text-[0.68rem] text-white/70">
+                    Owner: <span className="font-mono text-white">{order.buyer_wallet ? truncateAddress(order.buyer_wallet) : 'Verified Buyer'}</span> · Qty: <span className="font-mono text-white">{Number(order.quantity) || 1}</span> · Private controls hidden unless signed in as owner.
+                  </span>
+                </div>
+              </div>
+              {!isSignedIn && (
+                <button
+                  type="button"
+                  onClick={() => setIsSignInOpen(true)}
+                  className="px-3.5 py-1.5 rounded-full bg-white text-black text-[0.68rem] font-bold uppercase tracking-wider hover:bg-neutral-200 transition-colors shrink-0"
+                >
+                  Owner Sign In
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Header & Digital Wardrobe Selector (owner only) */}
+          {isOrderOwner && (
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4 relative z-10">
+              <div className="flex items-center gap-3">
+                <span className="text-[0.65rem] uppercase tracking-[0.2em] text-white/50 font-mono">Digital Wardrobe</span>
+                <span className="text-[0.6rem] font-mono px-2.5 py-0.5 rounded-full bg-white/10 text-white/90 border border-white/10">
+                  {wardrobe.length} {wardrobe.length === 1 ? 'Piece' : 'Pieces'}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <a href="/passport/history" className="btn-outline-circuit py-2 px-5 text-[0.65rem] border-white/10 hover:border-white/30 text-white/80 hover:text-white transition-all">
+                  Full Order Archive ➔
+                </a>
+              </div>
+            </div>
+          )}
+
+          {/* Interactive Multi-Drop Digital Wardrobe Grid (owner only) */}
+          {isOrderOwner && wardrobe.length > 1 && (
             <div className="mb-6 p-3.5 sm:p-4 rounded-2xl bg-white/[0.02] border border-white/[0.08] backdrop-blur-2xl relative z-10 shadow-xl">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-3 px-1 pb-2.5 border-b border-white/[0.06]">
                 <div className="flex items-center gap-2.5">
@@ -1160,8 +1238,8 @@ function PassportContent() {
                 </div>
               </div>
 
-              {/* 24-Hour Individual Cancellation Window */}
-              {!order.cancelled && cancelCountdown && !cancelCountdown.isExpired && (
+              {/* 24-Hour Individual Cancellation Window (owner only) */}
+              {isOrderOwner && !order.cancelled && cancelCountdown && !cancelCountdown.isExpired && (
                 <div className="card-glass p-5 border-amber-500/30 bg-amber-500/[0.04] rounded-2xl flex flex-col gap-3 animate-fade-in">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -1216,8 +1294,8 @@ function PassportContent() {
                 </div>
               )}
 
-              {/* Buyer In-Person Pickup Collection Confirmation (only shown once collection has started) */}
-              {!order.cancelled && status !== 'delivered' && status !== 'collected' && isCollectionStarted && (
+              {/* Buyer In-Person Pickup Collection Confirmation (owner only, once collection has started) */}
+              {isOrderOwner && !order.cancelled && status !== 'delivered' && status !== 'collected' && isCollectionStarted && (
                 <div className="card-glass p-6 border-emerald-500/30 bg-emerald-500/[0.04] rounded-2xl flex flex-col gap-3 animate-fade-in">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 font-mono">In-Person Collection</span>
@@ -1269,7 +1347,8 @@ function PassportContent() {
                 </div>
               </div>
 
-              {/* Buyer Rating & Atelier Feedback Section */}
+              {/* Buyer Rating & Atelier Feedback Section (owner only) */}
+              {isOrderOwner && (
               <div className="p-5 rounded-2xl border border-white/[0.08] bg-white/[0.02] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2">
@@ -1305,6 +1384,7 @@ function PassportContent() {
                   </button>
                 </div>
               </div>
+              )}
 
               {/* Rate Atelier & Review Modal */}
               {showRatingModal && (

@@ -777,6 +777,58 @@ export async function fetchOnChainSoldUnits(vaultAddresses: string[]): Promise<n
   return counts.reduce((sum, n) => sum + n, 0);
 }
 
+export interface OnChainOrderReceipt {
+  orderAddress: string;
+  vaultAddress: string;
+  buyerWallet: string;
+  quantity: number;
+  amountLamports: string;
+  refundedLamports: string;
+  purchasedAt: string;
+  cancelUntil: string;
+  cancelled: boolean;
+}
+
+/**
+ * Publicly reads and verifies a single on-chain OrderReceipt PDA directly from Solana
+ * (no authentication required). Used for public QR verification & creator pickup checks.
+ */
+export async function fetchOnChainOrderReceipt(orderPdaAddress: string): Promise<OnChainOrderReceipt | null> {
+  if (!orderPdaAddress || typeof orderPdaAddress !== 'string') return null;
+  try {
+    const connection = new Connection(RPC_ENDPOINT, 'confirmed');
+    const pubkey = new PublicKey(orderPdaAddress.trim());
+    const info = await connection.getAccountInfo(pubkey, 'confirmed');
+    if (!info || !info.owner.equals(new PublicKey(ESCROW_PROGRAM_ID)) || info.data.length < 143) {
+      return null;
+    }
+    const data = info.data;
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const vaultAddress = new PublicKey(data.subarray(9, 41)).toBase58();
+    const buyerWallet = new PublicKey(data.subarray(57, 89)).toBase58();
+    const quantity = view.getUint32(105, true);
+    const amountLamports = view.getBigUint64(109, true).toString();
+    const refundedLamports = view.getBigUint64(117, true).toString();
+    const purchasedSec = Number(view.getBigInt64(125, true));
+    const cancelUntilSec = Number(view.getBigInt64(133, true));
+    const cancelled = data[141] !== 0;
+
+    return {
+      orderAddress: pubkey.toBase58(),
+      vaultAddress,
+      buyerWallet,
+      quantity,
+      amountLamports,
+      refundedLamports,
+      purchasedAt: new Date(purchasedSec * 1000).toISOString(),
+      cancelUntil: new Date(cancelUntilSec * 1000).toISOString(),
+      cancelled,
+    };
+  } catch {
+    return null;
+  }
+}
+
 // ── Demo Controls ────────────────────────────────────────────────────
 
 export function resetState(): void {

@@ -20,6 +20,7 @@ import {
 } from '@/lib/db';
 import { executeBatchInitialize, parseSolanaError } from '@/lib/solana-service';
 import { showToast } from '@/components/Toast';
+import PickupQrVerifier from '@/components/PickupQrVerifier';
 import { solscanTxUrl } from '@/lib/utils';
 import { getLiveSolPrice, DEFAULT_SOL_MARKET_PRICE } from '@/lib/price-service';
 import { downloadOfficialProductionGuide, exportProductionPlannerExcel } from '@/lib/productionGuide';
@@ -2493,9 +2494,14 @@ export default function CreatorStudioPage() {
           </div>
         )}
 
-        {/* ── TAB 3: PRODUCTION GUIDE ───────────────────────────────────────── */}
+        {/* ── TAB 3: PRODUCTION GUIDE & PICKUP VERIFICATION ─────────────────── */}
         {activeTab === 'demand' && (
           <div className="flex flex-col gap-6 animate-fade-in">
+            <PickupQrVerifier
+              orders={Object.values(ordersByBatch).flat()}
+              editions={editions}
+            />
+
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
               <div>
                 <h2 className="text-2xl font-bold">Production Guide</h2>
