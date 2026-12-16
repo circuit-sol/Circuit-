@@ -90,8 +90,8 @@ export default function Navbar({ customEditions }: { customEditions?: any[] }) {
 
   return (
     <>
-      <nav className="fixed top-0 left-0 w-full h-[72px] z-[1000] bg-black/60 backdrop-blur-[24px] border-b border-white/[0.08]" role="navigation">
-        <div className="max-w-[1400px] mx-auto h-full flex items-center justify-between px-6 md:px-10">
+      <nav className="fixed top-0 left-0 w-full h-[64px] md:h-[68px] z-[1000] bg-black/70 backdrop-blur-[24px] border-b border-white/[0.08]" role="navigation">
+        <div className="max-w-[1360px] mx-auto h-full flex items-center justify-between px-4 sm:px-6 lg:px-10">
           
           {/* Brand - Left */}
           <Link href="/" className="flex items-center gap-2.5 shrink-0 z-[1001]">
@@ -427,7 +427,7 @@ export default function Navbar({ customEditions }: { customEditions?: any[] }) {
 
       {/* Session Expired Notice Banner */}
       {sessionExpired && !isSignedIn && (
-        <div className="fixed top-[72px] left-0 w-full z-[998] bg-amber-500/15 border-b border-amber-500/35 backdrop-blur-xl px-4 py-2.5">
+        <div className="fixed top-[64px] md:top-[68px] left-0 w-full z-[998] bg-amber-500/15 border-b border-amber-500/35 backdrop-blur-xl px-4 py-2">
           <div className="max-w-[1400px] mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-amber-200 font-medium">
               Your session expired. Sign in again to place orders or manage your account.

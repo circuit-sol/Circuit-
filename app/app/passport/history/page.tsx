@@ -303,19 +303,19 @@ export default function HistoryPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-black text-white selection:bg-white selection:text-black">
-      <main className="flex-1 py-24 md:py-32">
+    <div className="min-h-[calc(100vh-68px)] flex flex-col bg-black text-white selection:bg-white selection:text-black">
+      <main className="flex-1 py-4 sm:py-6">
         <div className="section-container">
           {/* Header */}
-          <div className="flex flex-col md:flex-row justify-between items-baseline gap-6 mb-16">
+          <div className="flex flex-wrap justify-between items-end gap-3 mb-6 sm:mb-8 pb-4 border-b border-white/[0.08]">
             <div>
-              <span className="text-[0.6rem] font-bold uppercase tracking-[0.3em] text-[#666] mb-4 block">
+              <span className="text-[0.6rem] font-bold uppercase tracking-[0.25em] text-[#666] mb-1 block">
                 Garment Archives
               </span>
-              <h1 className="text-4xl md:text-6xl font-bold tracking-tight">Purchase History.</h1>
+              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight">Purchase History</h1>
             </div>
-            <a href="/drop" className="text-xs font-bold uppercase tracking-widest text-[#888] hover:text-white transition-colors underline underline-offset-8">
-              See all drops ➔
+            <a href="/drop" className="text-xs font-bold uppercase tracking-widest text-[#888] hover:text-white transition-colors underline underline-offset-4">
+              See all drops →
             </a>
           </div>
 

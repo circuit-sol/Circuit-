@@ -1313,17 +1313,17 @@ export default function CreatorStudioPage() {
   }
 
   return (
-    <div className="min-h-screen bg-black text-white flex flex-col selection:bg-white selection:text-black">
-      <main className="flex-1 section-container pt-28 pb-20">
+    <div className="min-h-[calc(100vh-68px)] bg-black text-white flex flex-col selection:bg-white selection:text-black">
+      <main className="flex-1 section-container pt-4 sm:pt-6 pb-14">
         {/* Studio Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-white/[0.08] mb-10">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 sm:gap-4 pb-4 border-b border-white/[0.08] mb-5">
           <div>
-            <div className="flex items-center gap-2 mb-2 font-mono">
+            <div className="flex items-center gap-2 mb-1 font-mono">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-[0.65rem] font-bold uppercase tracking-widest text-emerald-400">Your Studio is Live</span>
+              <span className="text-[0.6rem] font-bold uppercase tracking-widest text-emerald-400">Your Studio is Live</span>
             </div>
-            <h1 className="text-4xl md:text-5xl font-bold tracking-tight">Creator Studio</h1>
-            <p className="text-[#888] text-sm mt-2 max-w-md leading-relaxed">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Creator Studio</h1>
+            <p className="text-[#888] text-xs sm:text-sm mt-1 max-w-md">
               Create drops, track orders, and get paid safely.
             </p>
           </div>
@@ -1411,7 +1411,7 @@ export default function CreatorStudioPage() {
         )}
 
         {/* Studio Navigation Tabs */}
-        <div className="flex gap-2 border-b border-white/[0.06] pb-4 mb-8 overflow-x-auto no-scrollbar">
+        <div className="flex gap-1.5 sm:gap-2 border-b border-white/[0.06] pb-3 mb-5 overflow-x-auto no-scrollbar">
           {[
             { id: 'wizard', label: '1. Create a New Drop', icon: '🚀' },
             { id: 'directory', label: `2. My Drops (${editions.length})`, icon: '📁' },
@@ -1421,7 +1421,7 @@ export default function CreatorStudioPage() {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id as any)}
-              className={`px-5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
+              className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
                 activeTab === tab.id
                   ? 'bg-white text-black shadow-lg shadow-white/5'
                   : 'text-[#888] hover:text-white hover:bg-white/[0.04]'
@@ -1435,15 +1435,16 @@ export default function CreatorStudioPage() {
 
         {/* ── TAB 1: 3-STEP "PUBLISH TO CHAIN" WIZARD ────────────────────────── */}
         {activeTab === 'wizard' && (
-          <div className="max-w-4xl mx-auto flex flex-col gap-8 animate-fade-in">
-            {/* Step Progress Tracker */}
-            <div className="grid grid-cols-3 gap-3">
+          <div className="max-w-4xl mx-auto flex flex-col gap-5 animate-fade-in">
+            {/* Compact Step Progress Tracker */}
+            <div className="grid grid-cols-3 gap-2 sm:gap-3">
               {[
-                { num: 1, title: 'Your Piece', desc: 'Photos, fabric and details' },
-                { num: 2, title: 'Dates & Collection', desc: 'When orders open and where buyers collect' },
-                { num: 3, title: 'Publish', desc: 'Approve and go live' },
+                { num: 1, title: 'Your Piece', desc: 'Photos, fabric & details' },
+                { num: 2, title: 'Schedule', desc: 'Dates & collection point' },
+                { num: 3, title: 'Publish', desc: 'Approve & go live' },
               ].map((s) => (
-                <div
+                <button
+                  type="button"
                   key={s.num}
                   onClick={() => {
                     if (isDeploying) return;
@@ -1455,24 +1456,24 @@ export default function CreatorStudioPage() {
                       if (validateStep1() && validateStep2()) setWizardStep(3);
                     }
                   }}
-                  className={`p-4 rounded-2xl border transition-all cursor-pointer ${
+                  className={`p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl border transition-all cursor-pointer text-left ${
                     wizardStep === s.num
-                      ? 'bg-white/[0.04] border-white/30'
+                      ? 'bg-white/[0.05] border-white/30'
                       : wizardStep > s.num
-                        ? 'bg-emerald-500/[0.03] border-emerald-500/20 opacity-70'
-                        : 'bg-white/[0.01] border-white/5 opacity-40'
+                        ? 'bg-emerald-500/[0.04] border-emerald-500/25 opacity-80'
+                        : 'bg-white/[0.01] border-white/10 opacity-45'
                   }`}
                 >
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[0.65rem] font-bold ${
+                  <div className="flex items-center gap-1.5 sm:gap-2">
+                    <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[0.65rem] font-bold shrink-0 ${
                       wizardStep === s.num ? 'bg-white text-black' : wizardStep > s.num ? 'bg-emerald-400 text-black' : 'bg-white/10 text-white'
                     }`}>
                       {wizardStep > s.num ? '✓' : s.num}
                     </span>
-                    <span className="text-xs font-bold text-white uppercase tracking-wider">{s.title}</span>
+                    <span className="text-[0.68rem] sm:text-xs font-bold text-white uppercase tracking-wider truncate">{s.title}</span>
                   </div>
-                  <p className="text-[0.65rem] text-[#777] font-mono pl-7">{s.desc}</p>
-                </div>
+                  <p className="hidden sm:block text-[0.65rem] text-[#777] font-mono pl-7 mt-0.5 truncate">{s.desc}</p>
+                </button>
               ))}
             </div>
 
@@ -1497,7 +1498,7 @@ export default function CreatorStudioPage() {
 
             {/* STEP 1: GARMENT DESIGN */}
             {wizardStep === 1 && (
-              <div className="card-glass p-8 border-white/10 rounded-3xl flex flex-col gap-6 animate-fade-in">
+              <div className="card-glass p-4 sm:p-6 border-white/10 rounded-2xl sm:rounded-3xl flex flex-col gap-5 animate-fade-in">
                 <div className="border-b border-white/10 pb-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-xl font-bold">Step 1: Your Piece</h2>
@@ -2419,7 +2420,7 @@ export default function CreatorStudioPage() {
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
                 {editions.map((ed) => {
                   const edBatches = batchesByEdition[ed.id] || [];
                   const isPublished = Boolean(ed.published);

@@ -653,7 +653,7 @@ function DropPageContent() {
     }
 
     return (
-      <section className="min-h-[calc(100vh-72px)] flex flex-col pt-8 md:pt-14 pb-24 overflow-x-hidden bg-black text-white selection:bg-white selection:text-black">
+      <section className="min-h-[calc(100vh-68px)] flex flex-col pt-4 sm:pt-6 pb-14 overflow-x-hidden bg-black text-white selection:bg-white selection:text-black">
         {/* Ambient Glow */}
         <div className="fixed inset-0 pointer-events-none z-0" aria-hidden="true">
           <div className="ambient-orb orb-white" />
@@ -662,94 +662,83 @@ function DropPageContent() {
 
         <div className="section-container relative z-10">
           {/* Catalog Editorial Header */}
-          <div className="text-center max-w-3xl mx-auto mb-16 animate-fade-in">
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/[0.04] border border-white/[0.08] mb-6">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-[0.65rem] font-bold uppercase tracking-[0.2em] text-[#A3A3A3] font-mono">
-                Solana Escrow Vaults · Made to Order
-              </span>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-6 sm:mb-8 pb-4 border-b border-white/[0.08] animate-fade-in">
+            <div>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] mb-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="text-[0.6rem] font-bold uppercase tracking-[0.18em] text-[#A3A3A3] font-mono">
+                  Solana Escrow · Made to Order
+                </span>
+              </div>
+              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight">
+                Active Drops
+              </h1>
             </div>
-            <h1 className="text-4xl md:text-7xl font-bold tracking-tight mb-4">
-              Active Drops.
-            </h1>
-            <p className="text-sm md:text-base text-[#888] leading-relaxed max-w-xl mx-auto">
-              Reserve limited atelier pieces directly from the designer. Payments remain locked in smart contract escrow vaults until delivery.
+            <p className="text-xs sm:text-sm text-[#888] leading-relaxed max-w-md">
+              Reserve limited atelier pieces directly from verified designers. Payments stay protected in escrow until delivery.
             </p>
           </div>
 
-          {/* Drops Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+          {/* Drops Grid — 2 cols on mobile, 3 on tablet, 4 on desktop */}
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
             {allEditions.map((ed) => {
               const solEquivalent = solPrice && solPrice > 0 ? (Number(ed.price_usd || 0) / solPrice).toFixed(3) : null;
               const coverImg = ed.images?.[0]?.url || ed.image_url || '/satin.png';
 
               return (
-                <div
+                <Link
                   key={ed.id}
-                  className="card-glass rounded-3xl border border-white/10 hover:border-white/25 transition-all duration-300 group overflow-hidden flex flex-col justify-between shadow-[0_15px_40px_rgba(0,0,0,0.5)]"
+                  href={`/drop?edition=${ed.id}`}
+                  className="card-glass rounded-2xl border border-white/10 hover:border-white/25 transition-all duration-300 group overflow-hidden flex flex-col justify-between shadow-[0_10px_30px_rgba(0,0,0,0.45)]"
                 >
                   <div>
                     {/* Lookbook Photography */}
-                    <div className="relative aspect-[4/5] overflow-hidden bg-[#0D0D0D] border-b border-white/[0.08]">
+                    <div className="relative aspect-[3/4] overflow-hidden bg-[#0D0D0D] border-b border-white/[0.08]">
                       <Image
                         src={coverImg}
                         alt={ed.name}
                         fill
-                        className="object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
+                        className="object-cover object-top group-hover:scale-105 transition-transform duration-700 ease-out"
                       />
-                      <div className="absolute top-4 left-4 z-10">
-                        <span className="px-3 py-1 rounded-full text-[0.65rem] font-bold uppercase font-mono tracking-wider bg-black/60 backdrop-blur-md border border-white/20 text-white flex items-center gap-1.5">
+                      <div className="absolute top-2 left-2 z-10">
+                        <span className="px-2 py-0.5 rounded-full text-[0.55rem] sm:text-[0.6rem] font-bold uppercase font-mono tracking-wider bg-black/70 backdrop-blur-md border border-white/20 text-white flex items-center gap-1">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                          Preorder Open
+                          Open
                         </span>
                       </div>
-                      <div className="absolute bottom-4 right-4 z-10">
-                        <span className="px-3 py-1 rounded-full text-[0.65rem] font-mono font-bold bg-black/80 backdrop-blur-md border border-white/10 text-emerald-400">
-                          {ed.max_supply || 50} Pieces Run
+                      <div className="absolute bottom-2 right-2 z-10">
+                        <span className="px-2 py-0.5 rounded-full text-[0.55rem] sm:text-[0.6rem] font-mono font-bold bg-black/80 backdrop-blur-md border border-white/10 text-emerald-400">
+                          {ed.max_supply || 50} Run
                         </span>
                       </div>
                     </div>
 
                     {/* Piece Details */}
-                    <div className="p-6 flex flex-col gap-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[0.65rem] uppercase tracking-widest font-mono text-[#888]">
-                          {ed.fabric || 'Atelier Collection'}
-                        </span>
-                        {ed.embroidery && (
-                          <span className="text-[0.65rem] font-mono text-white/40 truncate max-w-[120px]">
-                            {ed.embroidery}
-                          </span>
-                        )}
-                      </div>
+                    <div className="p-3 sm:p-4 flex flex-col gap-1">
+                      <span className="text-[0.58rem] uppercase tracking-wider font-mono text-[#777] truncate">
+                        {ed.fabric || 'Atelier Collection'}
+                      </span>
 
-                      <h3 className="text-xl md:text-2xl font-bold tracking-tight text-white group-hover:text-white/90 transition-colors">
+                      <h3 className="text-sm sm:text-base font-bold tracking-tight text-white group-hover:text-white/90 transition-colors line-clamp-2 leading-snug">
                         {ed.name}
                       </h3>
-
-                      <p className="text-xs text-[#888] line-clamp-2 leading-relaxed">
-                        {ed.description || 'Made-to-order runway design backed by Solana smart contract escrow.'}
-                      </p>
                     </div>
                   </div>
 
                   {/* Pricing and Action */}
-                  <div className="p-6 pt-0 border-t border-white/[0.06] mt-4 flex items-center justify-between">
-                    <div className="flex flex-col pt-3">
-                      <span className="text-base font-bold font-mono text-white">${ed.price_usd} USD</span>
+                  <div className="px-3 pb-3 sm:px-4 sm:pb-4 pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-xs sm:text-sm font-bold font-mono text-white">${ed.price_usd}</span>
                       {solEquivalent && (
-                        <span className="text-[0.65rem] font-mono text-[#777]">≈ {solEquivalent} SOL</span>
+                        <span className="text-[0.58rem] font-mono text-[#777] truncate">≈ {solEquivalent} SOL</span>
                       )}
                     </div>
 
-                    <Link
-                      href={`/drop?edition=${ed.id}`}
-                      className="btn-circuit py-2.5 px-5 text-xs font-bold uppercase tracking-wider inline-flex items-center gap-2 mt-3"
-                    >
-                      <span>Preorder ➔</span>
-                    </Link>
+                    <span className="px-2.5 py-1.5 rounded-full bg-white text-black text-[0.62rem] sm:text-[0.68rem] font-bold uppercase tracking-wider shrink-0 group-hover:bg-[#D1D1D1] transition-colors">
+                      View →
+                    </span>
                   </div>
-                </div>
+                </Link>
               );
             })}
           </div>
@@ -759,49 +748,47 @@ function DropPageContent() {
   }
 
   return (
-    <section className="min-h-[calc(100vh-72px)] flex flex-col pt-[72px] overflow-x-hidden" aria-label={activeEdition.name}>
+    <section className="min-h-[calc(100vh-68px)] flex flex-col overflow-x-hidden" aria-label={activeEdition.name}>
       {/* Ambient Orbs */}
       <div className="fixed inset-0 pointer-events-none z-0" aria-hidden="true">
         <div className="ambient-orb orb-white" />
         <div className="ambient-orb orb-grey" />
       </div>
 
-      {/* Hero */}
-      <div className="flex-1 section-container py-10 md:py-20 grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-20 items-center relative z-10">
+      {/* Main Split View — Sticky viewport-capped gallery + compact checkout column */}
+      <div className="flex-1 section-container py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start relative z-10">
         
         {/* Left: Checkout Specifications */}
-        <div className="flex flex-col gap-8 order-2 lg:order-1" style={{ animation: 'fadeIn 0.6s ease-out' }}>
-          {/* Tags */}
-          <div className="flex flex-wrap gap-2 items-center">
-            <span className="px-3 py-1 rounded-full text-[0.65rem] font-bold uppercase tracking-[0.08em] border border-white/20 text-[#A3A3A3]">
-              Limited Drop
-            </span>
-            <span className="px-3 py-1 rounded-full text-[0.65rem] font-bold uppercase tracking-[0.08em] bg-white/[0.04] border border-white/[0.08] text-[#666]">
-              Protected Payment
-            </span>
-            {!activeEdition.published && (
-              <span className="px-3 py-1 rounded-full text-[0.65rem] font-bold uppercase tracking-[0.08em] bg-amber-500/10 border border-amber-500/25 text-amber-300 font-mono flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                Atelier Preview Mode
+        <div className="lg:col-span-7 flex flex-col gap-4 sm:gap-5 order-2 lg:order-1" style={{ animation: 'fadeIn 0.5s ease-out' }}>
+          {/* Single Compact Navigation & Status Row */}
+          <div className="w-full flex flex-wrap justify-between items-center gap-2 z-10">
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/drop"
+                className="inline-flex items-center gap-1.5 text-[#A3A3A3] hover:text-white transition-colors text-[0.68rem] font-bold uppercase tracking-wider px-3 py-1.5 border border-white/10 rounded-full bg-white/[0.03] hover:bg-white/[0.07]"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+                All Drops
+              </Link>
+              <span className="px-2.5 py-1 rounded-full text-[0.6rem] font-bold uppercase tracking-[0.08em] border border-white/15 text-[#A3A3A3]">
+                Limited Drop
               </span>
-            )}
-          </div>
-
-          {/* Quick Breadcrumbs & Switcher */}
-          <div className="w-full flex flex-wrap justify-between items-center gap-3 z-10 pt-2">
-            <Link
-              href="/drop"
-              className="inline-flex items-center gap-2 text-[#888] hover:text-white transition-colors text-xs font-bold uppercase tracking-widest px-4 py-2 border border-white/10 rounded-full bg-white/[0.03] hover:bg-white/[0.06]"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-              All Drops Catalog
-            </Link>
+              <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full text-[0.6rem] font-bold uppercase tracking-[0.08em] bg-white/[0.04] border border-white/[0.08] text-[#777]">
+                Escrow Protected
+              </span>
+              {!activeEdition.published && (
+                <span className="px-2.5 py-1 rounded-full text-[0.6rem] font-bold uppercase tracking-[0.08em] bg-amber-500/10 border border-amber-500/25 text-amber-300 font-mono flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                  Preview
+                </span>
+              )}
+            </div>
 
             {allEditions.length > 1 && (
               <div className="relative group">
                 <button
                   type="button"
-                  className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-emerald-400 px-3.5 py-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 transition-all"
+                  className="inline-flex items-center gap-1.5 text-[0.68rem] font-mono uppercase tracking-wider text-emerald-400 px-3 py-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 transition-all"
                 >
                   <span>Other Drops</span>
                   <span className="text-[10px]">▾</span>
@@ -819,7 +806,7 @@ function DropPageContent() {
                         }`}
                       >
                         <div className="w-7 h-7 rounded-lg overflow-hidden bg-white/5 relative shrink-0">
-                          <Image src={ed.images?.[0]?.url || ed.image_url || '/satin.png'} alt={ed.name} fill className="object-cover" />
+                          <Image src={ed.images?.[0]?.url || ed.image_url || '/satin.png'} alt={ed.name} fill className="object-cover object-top" />
                         </div>
                         <div className="flex flex-col min-w-0 flex-1">
                           <span className="truncate">{ed.name}</span>
@@ -833,37 +820,30 @@ function DropPageContent() {
             )}
           </div>
 
-          {/* Title & Brand */}
-          <div className="flex flex-col">
-            <h1 className="text-[3.5rem] md:text-[5.5rem] leading-[0.85] font-bold tracking-[-0.04em] mb-4">
-              <span className="block">Proceed</span>
-              <span className="block bg-gradient-to-b from-white to-[#666] bg-clip-text text-transparent">With Order</span>
-            </h1>
-            <div className="flex flex-wrap items-center justify-between gap-4 mb-3">
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  {(activeEdition.brand_logo || activeEdition.brand?.logo_url) && (
-                    <div className="w-5 h-5 rounded-full overflow-hidden border border-white/20 relative shrink-0">
-                      <Image
-                        src={activeEdition.brand_logo || activeEdition.brand?.logo_url}
-                        alt={activeEdition.brand_name || 'Brand Logo'}
-                        fill
-                        className="object-cover"
-                      />
-                    </div>
-                  )}
-                  <span className="text-[0.68rem] uppercase tracking-[0.22em] font-mono text-emerald-400 font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20">
-                    {activeEdition.brand_name || activeEdition.brand?.name || 'Verified Atelier'}
-                  </span>
-                  <span className="text-[0.68rem] font-mono font-bold text-amber-400 bg-amber-400/10 border border-amber-400/20 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
-                    ★ 4.9 Verified Craft
-                  </span>
-                </div>
-                <h2 className="text-[1.8rem] md:text-[2.2rem] font-light text-white/90 tracking-[-0.02em]">{activeEdition.name}</h2>
+          {/* Compact Title, Brand & Social Row */}
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {(activeEdition.brand_logo || activeEdition.brand?.logo_url) && (
+                  <div className="w-5 h-5 rounded-full overflow-hidden border border-white/20 relative shrink-0">
+                    <Image
+                      src={activeEdition.brand_logo || activeEdition.brand?.logo_url}
+                      alt={activeEdition.brand_name || 'Brand Logo'}
+                      fill
+                      className="object-cover"
+                    />
+                  </div>
+                )}
+                <span className="text-[0.62rem] uppercase tracking-[0.18em] font-mono text-emerald-400 font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20">
+                  {activeEdition.brand_name || activeEdition.brand?.name || 'Verified Atelier'}
+                </span>
+                <span className="text-[0.62rem] font-mono font-bold text-amber-400 bg-amber-400/10 border border-amber-400/20 px-2 py-0.5 rounded-full flex items-center gap-1">
+                  ★ 4.9 Verified Craft
+                </span>
               </div>
               {/* Brand Social & Support Links */}
               {activeEdition.social_links && (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   {activeEdition.social_links.instagram && (
                     <a
                       href={activeEdition.social_links.instagram.startsWith('http') ? activeEdition.social_links.instagram : `https://instagram.com/${activeEdition.social_links.instagram.replace(/^@/, '')}`}
@@ -909,10 +889,13 @@ function DropPageContent() {
                 </div>
               )}
             </div>
+            <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-white tracking-tight leading-tight">
+              {activeEdition.name}
+            </h1>
           </div>
 
           {activeEdition.description && (
-            <p className="text-[0.95rem] text-[#A3A3A3] leading-[1.8] max-w-[540px]">
+            <p className="text-xs sm:text-sm text-[#A3A3A3] leading-relaxed max-w-[600px]">
               {activeEdition.description.replace(/^limited\s+edition\s+/i, '')}
             </p>
           )}
@@ -1565,54 +1548,62 @@ function DropPageContent() {
           </div>
         </div>
 
-        {/* Right: Premium Visual Gallery */}
-        <div className="order-1 lg:order-2 flex flex-col justify-start lg:justify-start pt-8 lg:pt-0 items-center lg:items-end w-full" style={{ animation: 'fadeIn 0.8s ease-out 0.2s both' }}>
-          <div className="relative w-full max-w-[480px]">
+        {/* Right: Sticky Viewport-Capped Visual Gallery */}
+        <div className="lg:col-span-5 order-1 lg:order-2 lg:sticky lg:top-[80px] flex flex-col items-center lg:items-end w-full" style={{ animation: 'fadeIn 0.5s ease-out 0.1s both' }}>
+          <div className="relative w-full max-w-[440px]">
             {/* Ambient Background Radial */}
-            <div className="absolute inset-0 md:inset-[-15%] bg-[radial-gradient(circle,rgba(255,255,255,.05)_0%,transparent_70%)] blur-[40px] pointer-events-none" />
+            <div className="absolute inset-0 bg-[radial-gradient(circle,rgba(255,255,255,.04)_0%,transparent_70%)] blur-[32px] pointer-events-none" />
 
-            {/* Main Frame */}
-            <div className="relative rounded-[32px] overflow-hidden border border-white/[0.12] bg-[#0D0D0D] shadow-[0_30px_100px_rgba(0,0,0,.6)] aspect-[4/5]">
+            {/* Main Frame — Fits completely in a single viewport on both mobile and laptop */}
+            <div className="relative w-full h-[38vh] min-h-[250px] max-h-[340px] sm:h-[46vh] sm:max-h-[420px] lg:h-[calc(100dvh-185px)] lg:max-h-[540px] rounded-2xl sm:rounded-3xl overflow-hidden border border-white/[0.12] bg-[#09090B] shadow-[0_20px_60px_rgba(0,0,0,.6)]">
               <Image
                 src={activeEdition.images?.[activeImageIndex]?.url || activeEdition.image_url || '/satin.png'}
                 alt={`${activeEdition.name} - ${activeEdition.images?.[activeImageIndex]?.tag || 'View'}`}
                 fill
-                className="w-full h-full object-cover scale-[1.01] transition-all duration-700 ease-in-out"
+                className="w-full h-full object-contain transition-all duration-500 ease-in-out"
                 priority
               />
-              
-              <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent pointer-events-none" />
 
-              <div className="absolute bottom-6 left-6 flex items-center gap-2 bg-black/60 backdrop-blur-[20px] rounded-full px-4 py-2 text-[0.65rem] font-bold uppercase tracking-[0.1em] border border-white/[0.12]">
-                <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse shadow-[0_0_8px_white]" />
-                {activeEdition.name}
+              <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/20 to-transparent pointer-events-none" />
+
+              <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 bg-black/70 backdrop-blur-md rounded-full px-3 py-1 text-[0.6rem] font-bold uppercase tracking-[0.08em] border border-white/[0.12] max-w-[75%]">
+                  <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse shrink-0" />
+                  <span className="truncate">{activeEdition.name}</span>
+                </div>
+                {activeEdition.images && activeEdition.images.length > 1 && (
+                  <span className="bg-black/70 backdrop-blur-md rounded-full px-2.5 py-1 text-[0.58rem] font-mono text-white/75 border border-white/10 shrink-0">
+                    {activeImageIndex + 1}/{activeEdition.images.length}
+                  </span>
+                )}
               </div>
 
               {activeEdition.images?.[activeImageIndex]?.tag && (
-                <div className="absolute top-6 right-6 bg-black/40 backdrop-blur-md rounded-full px-3 py-1.5 text-[0.6rem] font-bold text-white/80 uppercase tracking-widest border border-white/10 animate-fade-in">
+                <div className="absolute top-3 right-3 bg-black/60 backdrop-blur-md rounded-full px-2.5 py-1 text-[0.58rem] font-bold text-white/85 uppercase tracking-widest border border-white/10">
                   {activeEdition.images[activeImageIndex].tag}
                 </div>
               )}
             </div>
 
-            {/* Thumbnail Gallery Grid */}
+            {/* Compact Thumbnail Gallery Strip */}
             {activeEdition.images && activeEdition.images.length > 1 && (
-              <div className="flex gap-3 sm:gap-4 mt-4 w-full overflow-x-auto py-4 px-2 justify-start sm:justify-center lg:justify-start [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+              <div className="flex gap-2.5 mt-2.5 w-full overflow-x-auto py-1 px-0.5 justify-start sm:justify-center lg:justify-start no-scrollbar">
                 {activeEdition.images.map((img: any, idx: number) => (
                   <button
                     key={idx}
+                    type="button"
                     onClick={() => setActiveImageIndex(idx)}
-                    className={`relative w-16 h-20 sm:w-20 sm:h-24 rounded-xl overflow-hidden border-2 transition-all duration-300 shrink-0 ${
+                    className={`relative w-12 h-14 sm:w-14 sm:h-16 rounded-xl overflow-hidden border-2 transition-all duration-200 shrink-0 ${
                       activeImageIndex === idx 
-                        ? 'border-white shadow-[0_0_20px_rgba(255,255,255,0.4)] scale-110 z-10' 
-                        : 'border-white/10 opacity-50 hover:opacity-100 hover:border-white/40 z-0'
+                        ? 'border-white shadow-[0_0_12px_rgba(255,255,255,0.35)]' 
+                        : 'border-white/10 opacity-55 hover:opacity-100 hover:border-white/40'
                     }`}
                   >
                     <Image
                       src={img.url}
                       alt={img.tag || `View ${idx + 1}`}
                       fill
-                      className="object-cover"
+                      className="object-cover object-top"
                     />
                   </button>
                 ))}
@@ -1623,9 +1614,9 @@ function DropPageContent() {
       </div>
 
       {/* Escrow Process Highlights */}
-      <div className="border-t border-white/[0.06] py-16 md:py-24 relative z-10 bg-white/[0.01]">
+      <div className="border-t border-white/[0.06] py-8 md:py-12 relative z-10 bg-white/[0.01]">
         <div className="section-container">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-0">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-4">
             {[
               { num: '01', title: 'Payment in Escrow', desc: 'Your payment is held until your garment arrives.', icon: (
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="6" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>

@@ -38,20 +38,20 @@
 @layer components {
   /* ── Layout Containers ────────────────────────────────────────────── */
   .section-container {
-    @apply max-w-[1400px] mx-auto w-full px-4 md:px-10 lg:px-16;
+    @apply max-w-[1360px] mx-auto w-full px-3.5 sm:px-6 lg:px-10;
   }
 
 
   /* ── Cards & Glass ────────────────────────────────────────────────── */
   .card-glass {
-    @apply border border-white/[0.1] rounded-[24px] transition-all duration-300;
+    @apply border border-white/[0.1] rounded-[20px] transition-all duration-300;
     background: rgba(10, 10, 10, 0.98);
     backdrop-filter: blur(40px) saturate(200%);
     -webkit-backdrop-filter: blur(40px) saturate(200%);
   }
 
   .card-glass:hover {
-    @apply border-white/[0.18] shadow-[0_30px_60px_rgba(0,0,0,0.8)];
+    @apply border-white/[0.18] shadow-[0_20px_45px_rgba(0,0,0,0.75)];
     background: rgba(15, 15, 15, 1);
   }
 
@@ -59,7 +59,7 @@
 
   /* ── Premium Buttons ──────────────────────────────────────────────── */
   .btn-circuit {
-    @apply relative flex items-center gap-4 bg-white text-black px-8 py-4 rounded-full font-bold text-[0.85rem] uppercase tracking-[0.1em] overflow-hidden transition-all duration-500 hover:shadow-[0_10px_40px_rgba(255,255,255,0.2)] disabled:opacity-50 active:scale-[0.98] select-none;
+    @apply relative flex items-center justify-center gap-2.5 bg-white text-black px-5 py-2.5 min-h-[42px] rounded-full font-bold text-[0.75rem] sm:text-[0.8rem] uppercase tracking-[0.08em] overflow-hidden transition-all duration-300 hover:shadow-[0_8px_30px_rgba(255,255,255,0.18)] disabled:opacity-50 active:scale-[0.98] select-none;
   }
 
   .btn-circuit span {
@@ -80,7 +80,7 @@
   }
 
   .btn-outline-circuit {
-    @apply flex items-center gap-3 border border-white/[0.12] px-8 py-3.5 rounded-full text-[0.75rem] font-bold uppercase tracking-[0.1em] hover:bg-white hover:text-black transition-all duration-300;
+    @apply flex items-center justify-center gap-2 border border-white/[0.14] px-5 py-2.5 min-h-[40px] rounded-full text-[0.72rem] font-bold uppercase tracking-[0.08em] hover:bg-white hover:text-black transition-all duration-300;
   }
 
   /* ── Mint Progress ────────────────────────────────────────────────── */
@@ -129,11 +129,7 @@
 /* ── Responsive Refinements ────────────────────────────────────────── */
 @media (max-width: 768px) {
   .btn-circuit {
-    @apply px-6 py-3.5 text-[0.75rem] w-full justify-center;
-  }
-  
-  h1 {
-    @apply !text-[2.5rem];
+    @apply px-4 py-2.5 text-[0.72rem] justify-center;
   }
 }
 

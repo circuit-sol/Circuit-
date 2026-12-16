@@ -743,12 +743,12 @@ function PassportContent() {
   const activeEdition = edition || null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-black text-white selection:bg-white selection:text-black overflow-x-hidden">
-      <main className="flex-1 flex flex-col py-24 md:py-32">
+    <div className="min-h-[calc(100vh-68px)] flex flex-col bg-black text-white selection:bg-white selection:text-black overflow-x-hidden">
+      <main className="flex-1 flex flex-col py-4 sm:py-6">
         <div className="section-container">
           
           {/* Header & Digital Wardrobe Selector */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 relative z-10">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4 relative z-10">
             <div className="flex items-center gap-3">
               <span className="text-[0.65rem] uppercase tracking-[0.2em] text-white/50 font-mono">Digital Wardrobe</span>
               <span className="text-[0.6rem] font-mono px-2.5 py-0.5 rounded-full bg-white/10 text-white/90 border border-white/10">
@@ -764,8 +764,8 @@ function PassportContent() {
 
           {/* Interactive Multi-Drop Digital Wardrobe Grid (No Horizontal Scrolling) */}
           {wardrobe.length > 1 && (
-            <div className="mb-12 p-5 md:p-6 rounded-3xl bg-white/[0.02] border border-white/[0.08] backdrop-blur-2xl relative z-10 shadow-2xl">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 px-1 pb-3 border-b border-white/[0.06]">
+            <div className="mb-6 p-3.5 sm:p-4 rounded-2xl bg-white/[0.02] border border-white/[0.08] backdrop-blur-2xl relative z-10 shadow-xl">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-3 px-1 pb-2.5 border-b border-white/[0.06]">
                 <div className="flex items-center gap-2.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
                   <span className="text-[0.65rem] font-mono uppercase tracking-[0.2em] text-white/70 font-semibold">
@@ -863,47 +863,47 @@ function PassportContent() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-20 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
             
-            {/* Left Column: Premium Interactive Garment Frame */}
-            <div className="lg:col-span-5 sticky top-32" style={{ animation: 'fadeIn 0.6s ease-out' }}>
-              <div className="relative aspect-[4/5] md:aspect-square w-full rounded-[2.5rem] overflow-hidden border border-white/10 group shadow-2xl">
+            {/* Left Column: Sticky Viewport-Capped Garment Frame */}
+            <div className="lg:col-span-5 lg:sticky lg:top-[80px]" style={{ animation: 'fadeIn 0.5s ease-out' }}>
+              <div className="relative h-[34vh] min-h-[240px] max-h-[320px] sm:h-[42vh] sm:max-h-[380px] lg:h-[calc(100dvh-210px)] lg:max-h-[480px] w-full rounded-2xl sm:rounded-3xl overflow-hidden border border-white/10 bg-[#09090B] group shadow-2xl">
                 <Image 
                   src={activeEdition?.images?.[0]?.url || "/satin.png"} 
                   alt={activeEdition?.name || order?.drop_name || "Circuit Garment"} 
                   fill 
-                  className="object-cover group-hover:scale-105 transition-transform duration-1000"
+                  className="object-contain transition-transform duration-700"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-80" />
+                <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
                 
                 {/* Micro animation overlay */}
-                <div className="absolute bottom-6 left-6 right-6 flex items-center justify-between z-10">
-                  <div className="bg-black/60 backdrop-blur-[20px] rounded-full px-4 py-2 text-[0.6rem] font-bold uppercase tracking-[0.1em] border border-white/[0.12] flex items-center gap-2">
-                    <span className={`w-1.5 h-1.5 rounded-full ${isMinted ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-400 shadow-[0_0_8px_#fbbf24] animate-pulse'}`} />
-                    {activeEdition?.name || order?.drop_name || 'Circuit Piece'}
+                <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 z-10">
+                  <div className="bg-black/70 backdrop-blur-md rounded-full px-3 py-1.5 text-[0.58rem] font-bold uppercase tracking-[0.08em] border border-white/[0.12] flex items-center gap-1.5 min-w-0">
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isMinted ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-400 shadow-[0_0_8px_#fbbf24] animate-pulse'}`} />
+                    <span className="truncate">{activeEdition?.name || order?.drop_name || 'Circuit Piece'}</span>
                   </div>
-                  {order?.garment_serial ? (
-                    <span className="text-[0.6rem] font-mono text-white/90 bg-white/10 border border-white/20 px-3 py-1.5 rounded-full font-bold">
-                      Edition: {formatSerialNumber(order.garment_serial, activeEdition?.max_supply || 50)}
+                  {!order?.cancelled && (order?.garment_serial ? (
+                    <span className="text-[0.58rem] font-mono text-white/90 bg-white/10 border border-white/20 px-2.5 py-1 rounded-full font-bold shrink-0">
+                      {formatSerialNumber(order.garment_serial, activeEdition?.max_supply || 50)}
                     </span>
                   ) : (
-                    <span className="text-[0.6rem] font-mono text-white/50 bg-white/5 border border-white/10 px-3 py-1.5 rounded-full">
-                      Edition: #{String(order?.order_number || 1).padStart(2, '0')} of {activeEdition?.max_supply || 50}
+                    <span className="text-[0.58rem] font-mono text-white/60 bg-white/5 border border-white/10 px-2.5 py-1 rounded-full shrink-0">
+                      #{String(order?.order_number || 1).padStart(2, '0')} of {activeEdition?.max_supply || 50}
                     </span>
-                  )}
+                  ))}
                 </div>
               </div>
             </div>
 
             {/* Right Column: Dynamic Credentials Gating */}
-            <div className="lg:col-span-7 flex flex-col gap-12" style={{ animation: 'fadeIn 0.6s ease-out 0.2s both' }}>
-              <header className="flex justify-between items-start gap-8">
-                <div className="flex-1">
-                  <div className="flex items-center gap-3 mb-4">
-                    <span className="text-[0.65rem] font-bold text-[#666] uppercase tracking-[0.25em]">
+            <div className="lg:col-span-7 flex flex-col gap-5 sm:gap-6" style={{ animation: 'fadeIn 0.5s ease-out 0.1s both' }}>
+              <header className="flex justify-between items-start gap-4">
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 mb-2">
+                    <span className="text-[0.6rem] font-bold text-[#666] uppercase tracking-[0.2em]">
                       Digital Product Passport
                     </span>
-                    <div className={`px-3 py-1 rounded-full text-[0.55rem] font-bold uppercase tracking-widest border ${
+                    <div className={`px-2.5 py-0.5 rounded-full text-[0.55rem] font-bold uppercase tracking-widest border ${
                       status === 'pending' ? 'bg-amber-500/10 border-amber-500/20 text-amber-500' :
                       status === 'in_production' ? 'bg-blue-500/10 border-blue-500/20 text-blue-500' :
                       status === 'cancelled' ? 'bg-red-500/10 border-red-500/20 text-red-500' :
@@ -915,8 +915,8 @@ function PassportContent() {
                        'Authenticated & Minted'}
                     </div>
                   </div>
-                  <h1 className="text-4xl md:text-6xl font-bold tracking-tight mb-6">Garment Identity</h1>
-                  <p className="text-[#888] leading-relaxed max-w-xl text-base md:text-lg font-light">
+                  <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight mb-2">Garment Identity</h1>
+                  <p className="text-[#888] leading-relaxed max-w-xl text-xs sm:text-sm">
                     {status === 'pending' && 'Payment held securely in escrow.'}
                     {status === 'in_production' && 'Your piece is being made.'}
                     {status === 'cancelled' && 'This order has been cancelled and funds are being returned to your escrow source.'}
@@ -927,15 +927,15 @@ function PassportContent() {
                 {/* Share/Verify QR Code Button */}
                 <button 
                   onClick={() => setShowQR(true)}
-                  className="flex flex-col items-center gap-2 group shrink-0"
+                  className="flex flex-col items-center gap-1.5 group shrink-0"
                   title="View Garment Verification QR Code & NFC Badge"
                 >
-                  <div className="w-14 h-14 md:w-16 md:h-16 rounded-[1.5rem] bg-white/[0.04] border border-white/10 flex items-center justify-center group-hover:bg-white/[0.08] transition-all group-hover:scale-105 shadow-2xl">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-center group-hover:bg-white/[0.08] transition-all group-hover:scale-105 shadow-xl">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M7 7h.01M17 7h.01M17 17h.01M7 17h.01"/>
                     </svg>
                   </div>
-                  <span className="text-[0.6rem] font-bold uppercase tracking-[0.2em] text-[#666] group-hover:text-white transition-colors">QR Badge</span>
+                  <span className="text-[0.55rem] font-bold uppercase tracking-[0.16em] text-[#666] group-hover:text-white transition-colors">QR Badge</span>
                 </button>
               </header>
 

@@ -61,7 +61,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col bg-black text-white font-body antialiased overflow-x-hidden">
         <ClientProviders>
           {!isAdminPage && <Navbar />}
-          <main className={`flex-1 ${!isAdminPage ? 'pt-[72px]' : ''}`} role="main">
+          <main className={`flex-1 ${!isAdminPage ? 'pt-[64px] md:pt-[68px]' : ''}`} role="main">
             {children}
           </main>
           {!isAdminPage && <Footer />}
