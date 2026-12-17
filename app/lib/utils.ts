@@ -251,3 +251,90 @@ export function delay(ms: number): Promise<void> {
 export function randomDelay(min = 800, max = 2000): Promise<void> {
   return delay(min + Math.random() * (max - min));
 }
+
+// ── Multi-Unit Size Encoding / Decoding ──────────────────────────────
+
+const SIZE_TO_CODE: Record<string, string> = {
+  'Extra Small': 'XS',
+  'Small': 'S',
+  'Medium': 'M',
+  'Large': 'L',
+  'Extra Large': 'XL',
+  'XXL': 'XXL',
+  'XS': 'XS',
+  'S': 'S',
+  'M': 'M',
+  'L': 'L',
+  'XL': 'XL',
+};
+
+const CODE_TO_SIZE: Record<string, string> = {
+  XS: 'Extra Small',
+  S: 'Small',
+  M: 'Medium',
+  L: 'Large',
+  XL: 'Extra Large',
+  XXL: 'XXL',
+};
+
+/**
+ * Encodes an array of per-unit sizes into a backend-safe string matching /^[A-Za-z0-9 _-]{1,32}$/.
+ * - Single unit or all identical sizes -> returns the full size name (e.g. "Medium").
+ * - Mixed sizes -> returns compact dash-separated codes (e.g. "S-M-L"), or run-length encoded
+ *   (e.g. "2S-3M-1L") if more than 32 characters.
+ */
+export function encodeUnitSizes(sizes: string[]): string {
+  if (!sizes || sizes.length === 0) return 'Medium';
+  const unique = Array.from(new Set(sizes));
+  if (unique.length === 1) return unique[0];
+
+  const codes = sizes.map((s) => SIZE_TO_CODE[s] || s.replace(/[^A-Za-z0-9]/g, '').slice(0, 4) || 'M');
+  const joined = codes.join('-');
+  if (joined.length <= 32) return joined;
+
+  const counts: Record<string, number> = {};
+  codes.forEach((c) => {
+    counts[c] = (counts[c] || 0) + 1;
+  });
+  return Object.entries(counts)
+    .map(([code, n]) => `${n}${code}`)
+    .join('-')
+    .slice(0, 32);
+}
+
+/**
+ * Decodes a stored size string (e.g. "Medium", "S-M-L", or "2S-1L") into an array of
+ * per-unit human-readable sizes of length `quantity`.
+ */
+export function decodeUnitSizes(sizeStr: string | null | undefined, quantity = 1): string[] {
+  const qty = Math.max(1, Number(quantity) || 1);
+  const raw = (sizeStr || 'Medium').trim();
+  if (!raw) return Array(qty).fill('Medium');
+
+  if (SIZE_TO_CODE[raw] && !raw.includes('-')) {
+    const label = CODE_TO_SIZE[raw.toUpperCase()] || raw;
+    return Array(qty).fill(label);
+  }
+
+  if (raw.includes('-')) {
+    const tokens = raw.split('-').filter(Boolean);
+    const expanded: string[] = [];
+    for (const token of tokens) {
+      const rle = token.match(/^(\d+)([A-Za-z]+)$/);
+      if (rle) {
+        const count = parseInt(rle[1], 10);
+        const label = CODE_TO_SIZE[rle[2].toUpperCase()] || rle[2];
+        for (let i = 0; i < count; i++) expanded.push(label);
+      } else {
+        expanded.push(CODE_TO_SIZE[token.toUpperCase()] || token);
+      }
+    }
+    if (expanded.length >= qty) return expanded.slice(0, qty);
+    if (expanded.length > 0) {
+      while (expanded.length < qty) expanded.push(expanded[expanded.length - 1]);
+      return expanded;
+    }
+  }
+
+  return Array(qty).fill(raw);
+}

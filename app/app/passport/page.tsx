@@ -8,7 +8,7 @@ import { getEditionById, getUserOrders, updateOrderStatusLifecycle } from '@/lib
 import { useAuth } from '@/lib/auth-context';
 import * as backendApi from '@/lib/backendApi';
 import { executeVerifiedCancel, fetchOnChainOrderReceipt, parseError } from '@/lib/solana-service';
-import { solscanTxUrl, solanaExplorerTxUrl, solanaExplorerAccountUrl, formatSerialNumber, resolveUniqueOrderSerials, truncateAddress } from '@/lib/utils';
+import { solscanTxUrl, solanaExplorerTxUrl, solanaExplorerAccountUrl, formatSerialNumber, resolveUniqueOrderSerials, truncateAddress, decodeUnitSizes } from '@/lib/utils';
 import { showToast } from '@/components/Toast';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -16,6 +16,9 @@ import SignInModal from '@/components/SignInModal';
 
 export interface WardrobePiece {
   id: string;
+  orderGroupId: string;
+  unitIndex: number;
+  groupTotalUnits: number;
   order: any;
   edition: any;
   batch: backendApi.Batch | null;
@@ -33,6 +36,7 @@ function PassportContent() {
   const orderIdParam = searchParams.get('order') || searchParams.get('orderId');
   const pdaParam = searchParams.get('pda');
   const editionParam = searchParams.get('edition');
+  const unitParam = searchParams.get('unit');
   const [orderId, setOrderId] = useState<string | null>(orderIdParam);
   const [wardrobe, setWardrobe] = useState<WardrobePiece[]>([]);
   const [order, setOrder] = useState<any>(null);
@@ -150,7 +154,12 @@ function PassportContent() {
     setIsReported(false);
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
-      url.searchParams.set('order', piece.id);
+      url.searchParams.set('order', piece.orderGroupId);
+      if (piece.groupTotalUnits > 1) {
+        url.searchParams.set('unit', String(piece.unitIndex));
+      } else {
+        url.searchParams.delete('unit');
+      }
       window.history.replaceState({}, '', url.toString());
     }
   };
@@ -560,34 +569,92 @@ function PassportContent() {
 
             const finalEdition = editionData;
             const pieceId = ord.id || ord.purchase_signature || ord.tx_signature;
+            const totalQty = Math.max(
+              1,
+              Array.isArray(ord.garments) && ord.garments.length > 0 ? ord.garments.length : Number(ord.quantity) || 1
+            );
+            const perUnitSizes =
+              Array.isArray(ord.unit_sizes) && ord.unit_sizes.length >= totalQty
+                ? ord.unit_sizes
+                : decodeUnitSizes(ord.size, totalQty);
 
-            // If order has individual garments array, return a piece for each unit
+            // If order has individual garments array, return a piece for each unit with its individual size & serial
             if (Array.isArray(ord.garments) && ord.garments.length > 0) {
               const sortedGarments = [...ord.garments].sort((a: any, b: any) => (Number(a.unit_index) || 0) - (Number(b.unit_index) || 0));
-              return sortedGarments.map((g: any, gIdx: number) => ({
-                id: `${pieceId}-unit-${g.unit_index || gIdx + 1}`,
-                order: { ...ord, unit_index: g.unit_index || gIdx + 1, garment_serial: g.garment_serial },
-                edition: finalEdition,
-                batch: batchData,
-                displayTitle: finalEdition?.name || batchData?.name || ord.drop_name || 'Circuit Garment',
-                thumbnail: finalEdition?.images?.[0]?.url || '/satin.png',
-                size: ord.size || 'M',
-                quantity: 1,
-                status: ord.status || 'pending',
-                garmentSerial: String(g.garment_serial),
-                createdAt: ord.created_at || new Date().toISOString(),
-              }));
+              return sortedGarments.map((g: any, gIdx: number) => {
+                const uIdx = Number(g.unit_index) || gIdx + 1;
+                const uSize = perUnitSizes[uIdx - 1] || perUnitSizes[gIdx] || ord.size || 'Medium';
+                return {
+                  id: sortedGarments.length > 1 ? `${pieceId}-unit-${uIdx}` : pieceId,
+                  orderGroupId: pieceId,
+                  unitIndex: uIdx,
+                  groupTotalUnits: sortedGarments.length,
+                  order: {
+                    ...ord,
+                    unit_index: uIdx,
+                    group_total_units: sortedGarments.length,
+                    unit_size: uSize,
+                    size: uSize,
+                    garment_serial: g.garment_serial,
+                  },
+                  edition: finalEdition,
+                  batch: batchData,
+                  displayTitle: finalEdition?.name || batchData?.name || ord.drop_name || 'Circuit Garment',
+                  thumbnail: finalEdition?.images?.[0]?.url || '/satin.png',
+                  size: uSize,
+                  quantity: 1,
+                  status: ord.status || 'pending',
+                  garmentSerial: String(g.garment_serial),
+                  createdAt: ord.created_at || new Date().toISOString(),
+                };
+              });
+            }
+
+            // Expand multi-unit orders (quantity > 1) into individual unit passports with consecutive serials & individual sizes
+            if (totalQty > 1) {
+              const baseSerial = ord.garment_serial ? parseInt(String(ord.garment_serial), 10) : NaN;
+              return Array.from({ length: totalQty }, (_, idx) => {
+                const uIdx = idx + 1;
+                const uSize = perUnitSizes[idx] || ord.size || 'Medium';
+                const uSerial = !isNaN(baseSerial) && baseSerial > 0 ? String(baseSerial + idx) : undefined;
+                return {
+                  id: `${pieceId}-unit-${uIdx}`,
+                  orderGroupId: pieceId,
+                  unitIndex: uIdx,
+                  groupTotalUnits: totalQty,
+                  order: {
+                    ...ord,
+                    unit_index: uIdx,
+                    group_total_units: totalQty,
+                    unit_size: uSize,
+                    size: uSize,
+                    garment_serial: uSerial ?? ord.garment_serial,
+                  },
+                  edition: finalEdition,
+                  batch: batchData,
+                  displayTitle: finalEdition?.name || batchData?.name || ord.drop_name || 'Circuit Garment',
+                  thumbnail: finalEdition?.images?.[0]?.url || '/satin.png',
+                  size: uSize,
+                  quantity: 1,
+                  status: ord.status || 'pending',
+                  garmentSerial: uSerial,
+                  createdAt: ord.created_at || new Date().toISOString(),
+                };
+              });
             }
 
             return [{
               id: pieceId,
-              order: ord,
+              orderGroupId: pieceId,
+              unitIndex: 1,
+              groupTotalUnits: 1,
+              order: { ...ord, unit_index: 1, group_total_units: 1, unit_size: perUnitSizes[0] || ord.size || 'Medium' },
               edition: finalEdition,
               batch: batchData,
               displayTitle: finalEdition?.name || batchData?.name || ord.drop_name || 'Circuit Garment',
               thumbnail: finalEdition?.images?.[0]?.url || '/satin.png',
-              size: ord.size || 'M',
-              quantity: ord.quantity || 1,
+              size: perUnitSizes[0] || ord.size || 'Medium',
+              quantity: 1,
               status: ord.status || 'pending',
               garmentSerial: ord.garment_serial ? String(ord.garment_serial) : undefined,
               createdAt: ord.created_at || new Date().toISOString(),
@@ -599,16 +666,28 @@ function PassportContent() {
 
         if (isCancelled) return;
 
-        // Sort by creation date descending (newest first)
-        pieces.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        // Sort by creation date descending, keeping sibling units in order (Unit 1, Unit 2, ...)
+        pieces.sort((a, b) => {
+          const timeDiff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+          if (timeDiff !== 0) return timeDiff;
+          return a.unitIndex - b.unitIndex;
+        });
 
-        // Determine currently active piece
+        // Determine currently active piece (honoring explicit ?unit= param from scanned QR tags)
         let selectedPiece = pieces[0];
         const targetId = orderIdParam || orderId;
+        const requestedUnit = unitParam ? parseInt(unitParam, 10) : NaN;
         if (targetId) {
-          const match = pieces.find(
-            (p) => p.id === targetId || p.order?.id === targetId || p.order?.purchase_signature === targetId || p.order?.tx_signature === targetId
-          );
+          const match = pieces.find((p) => {
+            const matchesOrder =
+              p.id === targetId ||
+              p.orderGroupId === targetId ||
+              p.order?.id === targetId ||
+              p.order?.purchase_signature === targetId ||
+              p.order?.tx_signature === targetId;
+            if (!matchesOrder) return false;
+            return !isNaN(requestedUnit) ? p.unitIndex === requestedUnit : true;
+          });
           if (match) selectedPiece = match;
         }
 
@@ -631,7 +710,7 @@ function PassportContent() {
     return () => {
       isCancelled = true;
     };
-  }, [orderIdParam, pdaParam, editionParam, isSignedIn, user?.walletAddress, user?.email]);
+  }, [orderIdParam, pdaParam, editionParam, unitParam, isSignedIn, user?.walletAddress, user?.email]);
 
   const [serverSkewMs, setServerSkewMs] = useState(0);
 
@@ -857,12 +936,9 @@ function PassportContent() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 {wardrobe.map((piece) => {
-                  const activeKey = order?.id || orderId || order?.purchase_signature || order?.tx_signature;
                   const isSelected =
-                    piece.id === activeKey ||
-                    piece.order?.id === activeKey ||
-                    piece.order?.purchase_signature === activeKey ||
-                    piece.order?.tx_signature === activeKey;
+                    piece.id === orderId ||
+                    (piece.groupTotalUnits === 1 && piece.order?.id === order?.id);
                   const isPieceMinted = ['produced', 'shipped', 'delivered'].includes(piece.status);
                   const isPieceCancelled = piece.status === 'cancelled' || piece.order?.cancelled;
 
@@ -925,11 +1001,13 @@ function PassportContent() {
 
                         <div className="flex items-center justify-between text-[0.62rem] font-mono mt-1 pt-1 border-t border-white/[0.06]">
                           <span className={isSelected ? 'text-black/80 font-bold' : 'text-amber-400 font-semibold'}>
-                            Edition #{String(piece.garmentSerial || 1).padStart(2, '0')} of {piece.edition?.max_supply || 50}
+                            {isPieceCancelled
+                              ? 'Cancelled'
+                              : `Edition #${String(piece.garmentSerial || 1).padStart(2, '0')} of ${piece.edition?.max_supply || 50}`}
                           </span>
-                          {piece.quantity > 1 && (
-                            <span className={isSelected ? 'text-black/50' : 'text-white/40'}>
-                              {piece.quantity} Units
+                          {piece.groupTotalUnits > 1 && (
+                            <span className={isSelected ? 'text-black/65 font-semibold' : 'text-emerald-400/80'}>
+                              Unit {piece.unitIndex}/{piece.groupTotalUnits} · #{piece.orderGroupId.slice(0, 6)}
                             </span>
                           )}
                         </div>
@@ -1016,6 +1094,48 @@ function PassportContent() {
                   <span className="text-[0.55rem] font-bold uppercase tracking-[0.16em] text-[#666] group-hover:text-white transition-colors">QR Badge</span>
                 </button>
               </header>
+
+              {/* Grouped Multi-Unit Order Switcher — shows sibling pieces purchased together */}
+              {(() => {
+                const currentGroupId = order?.id || order?.purchase_signature || order?.tx_signature;
+                const siblingUnits = currentGroupId
+                  ? wardrobe
+                      .filter((p) => p.orderGroupId === currentGroupId)
+                      .sort((a, b) => a.unitIndex - b.unitIndex)
+                  : [];
+                if (siblingUnits.length <= 1) return null;
+                return (
+                  <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.04] p-3.5 sm:p-4 flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[0.65rem] font-mono font-bold uppercase tracking-wider text-emerald-300">
+                        Purchased Together · {siblingUnits.length} Pieces in Order #{String(currentGroupId).slice(0, 8)}
+                      </span>
+                      <span className="text-[0.6rem] font-mono text-white/55">
+                        Each unit has its own size, serial &amp; QR tag
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {siblingUnits.map((unit) => {
+                        const isCurrentUnit = unit.id === orderId || unit.unitIndex === (order?.unit_index || 1);
+                        return (
+                          <button
+                            key={unit.id}
+                            type="button"
+                            onClick={() => handleSelectPiece(unit)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-mono transition-all border ${
+                              isCurrentUnit
+                                ? 'bg-white text-black border-white font-bold'
+                                : 'bg-black/50 text-white/75 border-white/15 hover:border-white/40 hover:text-white'
+                            }`}
+                          >
+                            Unit {unit.unitIndex} · {unit.size}{unit.garmentSerial && !order?.cancelled ? ` · #${String(unit.garmentSerial).padStart(2, '0')}` : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Garment Authenticity QR Code Modal */}
               {showQR && (

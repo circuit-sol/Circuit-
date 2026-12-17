@@ -19,6 +19,7 @@ import {
   formatUsd,
   formatSol,
   resolvePricing,
+  encodeUnitSizes,
 } from '@/lib/utils';
 import { getLiveSolPrice } from '@/lib/price-service';
 import { showToast } from '@/components/Toast';
@@ -68,6 +69,7 @@ function DropPageContent() {
   const [isVerifyingStock, setIsVerifyingStock] = useState(false);
   const [isSignInOpen, setIsSignInOpen] = useState(false);
   const [selectedSize, setSelectedSize] = useState('Medium');
+  const [unitSizes, setUnitSizes] = useState<string[]>(['Medium']);
   const [quantity, setQuantity] = useState(1);
   const [computedPrice, setComputedPrice] = useState(0);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
@@ -309,10 +311,32 @@ function DropPageContent() {
   const isSoldOut = activeEdition ? (Number(mintedCount) || 0) >= maxSupply : false;
   const fillPercent = maxSupply > 0 ? Math.min(100, ((Number(mintedCount) || 0) / maxSupply) * 100) : 0;
 
+  // Update browser tab title dynamically instead of static "Drop Zero"
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (activeEdition?.name) {
+      document.title = `${activeEdition.name} | Circuit`;
+    } else {
+      document.title = 'Active Drops | Circuit';
+    }
+  }, [activeEdition?.name]);
+
   // Reset quantity to 1 when switching edition or batch
   useEffect(() => {
     setQuantity(1);
+    setUnitSizes([selectedSize]);
   }, [activeEdition?.id, selectedBatch?.id]);
+
+  // Keep per-unit size array in sync with quantity
+  useEffect(() => {
+    setUnitSizes((prev) => {
+      if (prev.length === quantity) return prev;
+      if (prev.length < quantity) {
+        return [...prev, ...Array(quantity - prev.length).fill(selectedSize)];
+      }
+      return prev.slice(0, quantity);
+    });
+  }, [quantity, selectedSize]);
 
   // Clamp selected quantity if remaining stock shrinks
   useEffect(() => {
@@ -447,12 +471,18 @@ function DropPageContent() {
         }
 
         const pickupLocId = selectedLocationId || selectedBatch.pickup_locations?.[0]?.id || 'c4b12345-6789-4abc-def0-123456789ab1';
+        const hasVarPrices = Boolean(
+          selectedBatch?.pricing?.prices_by_size_lamports &&
+          Object.keys(selectedBatch.pricing.prices_by_size_lamports).length > 0
+        );
+        const finalUnitSizes = quantity > 1 && !hasVarPrices ? unitSizes.slice(0, quantity) : Array(quantity).fill(selectedSize);
+        const encodedOrderSize = quantity > 1 && !hasVarPrices ? encodeUnitSizes(finalUnitSizes) : selectedSize;
         try {
           showToast('Preparing Order', 'Generating verified intent on Solana Devnet...');
           const verified = await executeVerifiedPurchase({
             batchId: selectedBatch.id,
             quantity,
-            size: selectedSize,
+            size: encodedOrderSize,
             pickupLocationId: pickupLocId,
             signTransaction,
             onStepChange: (step) => {
@@ -482,7 +512,7 @@ function DropPageContent() {
               tx_signature: verified.signature,
               escrow_pda: verified.order?.order_address || verified.order?.vault_address || verified.signature,
               amount_usd: totalUsd,
-              size: selectedSize,
+              size: encodedOrderSize,
               quantity: quantity,
               garment_serial: authoritativeSerial !== undefined ? String(authoritativeSerial) : undefined,
               order_number: authoritativeSerial,
@@ -505,7 +535,8 @@ function DropPageContent() {
               amount_usd: totalUsd,
               amount_sol: totalSol,
               quantity,
-              size: selectedSize,
+              size: encodedOrderSize,
+              unit_sizes: finalUnitSizes,
               created_at: new Date().toISOString(),
               edition_name: activeEdition.name,
               email: (user?.email || '').trim().toLowerCase(),
@@ -539,7 +570,7 @@ function DropPageContent() {
             amountSol: totalSol,
             amountUsd: totalUsd,
             quantity,
-            size: selectedSize,
+            size: finalUnitSizes.length > 1 ? finalUnitSizes.join(', ') : selectedSize,
             editionName: activeEdition.name,
             batchName: selectedBatch.name,
             releaseAt: selectedBatch.release_at,
@@ -1268,16 +1299,19 @@ function DropPageContent() {
           </div>
 
           {/* Sizing & Quantity */}
-          <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-5">
             <Selector 
-              label="Select Size" 
+              label={quantity > 1 ? 'Default Size' : 'Select Size'} 
               options={['Small', 'Medium', 'Large', 'Extra Large']} 
               selected={selectedSize} 
-              onChange={setSelectedSize} 
+              onChange={(sz) => {
+                setSelectedSize(sz);
+                if (quantity === 1) setUnitSizes([sz]);
+              }} 
             />
             
             {/* Quantity Selector */}
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-2.5">
               <span className="text-[0.65rem] text-[#666] uppercase tracking-[0.12em] font-bold">Quantity</span>
               <div className="flex items-center gap-4">
                 <button
@@ -1304,6 +1338,66 @@ function DropPageContent() {
                 )}
               </div>
             </div>
+
+            {/* Per-Unit Size Confirmation when purchasing multiple pieces */}
+            {quantity > 1 && (
+              selectedBatch?.pricing?.prices_by_size_lamports &&
+              Object.keys(selectedBatch.pricing.prices_by_size_lamports).length > 0 ? (
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3.5 py-2.5 text-[0.7rem] text-[#999]">
+                  All {quantity} pieces in this checkout will be size <strong className="text-white">{selectedSize}</strong> (variable size pricing requires separate orders for mixed sizes).
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3.5 sm:p-4 flex flex-col gap-2.5 animate-fade-in">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[0.65rem] font-bold uppercase tracking-[0.12em] text-white block">
+                        Confirm Size for Each Unit ({quantity} Pieces)
+                      </span>
+                      <span className="text-[0.62rem] text-[#777]">
+                        Each unit gets its own individual garment tag &amp; serial number in your Passport.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setUnitSizes(Array(quantity).fill(selectedSize))}
+                      className="text-[0.62rem] font-mono text-emerald-400 hover:text-emerald-300 underline shrink-0"
+                    >
+                      Set all to {selectedSize}
+                    </button>
+                  </div>
+                  <div className="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1">
+                    {unitSizes.slice(0, quantity).map((uSize, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 py-1.5 border-b border-white/[0.05] last:border-b-0">
+                        <span className="text-xs font-mono text-white/75 shrink-0">Unit #{idx + 1}</span>
+                        <div className="flex items-center gap-1.5">
+                          {[
+                            { full: 'Small', short: 'S' },
+                            { full: 'Medium', short: 'M' },
+                            { full: 'Large', short: 'L' },
+                            { full: 'Extra Large', short: 'XL' },
+                          ].map((opt) => (
+                            <button
+                              key={opt.full}
+                              type="button"
+                              onClick={() =>
+                                setUnitSizes((prev) => prev.map((val, i) => (i === idx ? opt.full : val)))
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[0.68rem] font-bold transition-all ${
+                                uSize === opt.full
+                                  ? 'bg-white text-black'
+                                  : 'bg-white/[0.04] text-white/60 hover:text-white border border-white/10'
+                              }`}
+                            >
+                              {opt.short}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            )}
           </div>
 
           {/* Supply Status Fill Bar */}
