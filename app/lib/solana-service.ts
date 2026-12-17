@@ -498,6 +498,62 @@ export async function executeVerifiedCancel(
 }
 
 /**
+ * Creator claims 30% production advance or 70% final balance payout on Solana.
+ * Because claim_advance / claim_balance are single-signer (not platform co-signed),
+ * broadcast directly to Solana Devnet to avoid Phantom ComputeBudget TRANSACTION_MISMATCH.
+ */
+export async function executeVerifiedBatchClaim(
+  batchId: string,
+  action: 'advance' | 'balance',
+  signTransaction: (tx: Transaction) => Promise<Transaction>,
+  onStepChange?: (step: 'prepare' | 'sign' | 'submit' | 'confirm') => void
+) {
+  onStepChange?.('prepare');
+  const intent = await backendApi.prepareBatchAction(batchId, { action });
+
+  onStepChange?.('sign');
+  const tx = Transaction.from(Buffer.from(intent.transaction_base64, 'base64'));
+  const signedTx = await signTransaction(tx);
+
+  onStepChange?.('submit');
+  const connection = new Connection(RPC_ENDPOINT, 'confirmed');
+  const rawTx = signedTx.serialize({ requireAllSignatures: false });
+  const signature = await connection.sendRawTransaction(rawTx, {
+    skipPreflight: false,
+    preflightCommitment: 'confirmed',
+    maxRetries: 3,
+  });
+
+  onStepChange?.('confirm');
+  const blockhash = signedTx.recentBlockhash || tx.recentBlockhash;
+  if (blockhash && intent.last_valid_block_height) {
+    const confirmation = await connection.confirmTransaction(
+      {
+        signature,
+        blockhash,
+        lastValidBlockHeight: intent.last_valid_block_height,
+      },
+      'confirmed'
+    );
+    if (confirmation.value.err) {
+      throw new Error(`On-chain payout claim failed: ${JSON.stringify(confirmation.value.err)}`);
+    }
+  } else {
+    const confirmation = await connection.confirmTransaction(signature, 'confirmed');
+    if (confirmation.value.err) {
+      throw new Error(`On-chain payout claim failed: ${JSON.stringify(confirmation.value.err)}`);
+    }
+  }
+
+  return {
+    status: 'confirmed' as const,
+    intent_id: intent.intent_id,
+    signature,
+    solscanUrl: solscanTxUrl(signature),
+  };
+}
+
+/**
  * Seller initializes a batch and vault on Solana
  */
 export async function executeBatchInitialize(

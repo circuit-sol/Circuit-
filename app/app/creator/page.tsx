@@ -18,10 +18,10 @@ import {
   getCreatorBrandProfile,
   resolveCreatorDefaults,
 } from '@/lib/db';
-import { executeBatchInitialize, parseSolanaError } from '@/lib/solana-service';
+import { executeBatchInitialize, executeVerifiedBatchClaim, parseSolanaError } from '@/lib/solana-service';
 import { showToast } from '@/components/Toast';
 import PickupQrVerifier from '@/components/PickupQrVerifier';
-import { solscanTxUrl } from '@/lib/utils';
+import { solscanTxUrl, solanaExplorerAccountUrl, truncateAddress } from '@/lib/utils';
 import { getLiveSolPrice, DEFAULT_SOL_MARKET_PRICE } from '@/lib/price-service';
 import { downloadOfficialProductionGuide, exportProductionPlannerExcel } from '@/lib/productionGuide';
 
@@ -59,8 +59,12 @@ export default function CreatorStudioPage() {
     solscanUrl?: string;
   } | null>(null);
 
-  // Claim actions state
+  // Claim actions & live on-chain escrow analytics state
   const [claimingBatchId, setClaimingBatchId] = useState<string | null>(null);
+  const [claimingAction, setClaimingAction] = useState<'advance' | 'balance' | null>(null);
+  const [claimStep, setClaimStep] = useState<'idle' | 'prepare' | 'sign' | 'submit' | 'confirm'>('idle');
+  const [escrowByBatch, setEscrowByBatch] = useState<Record<string, backendApi.EscrowSummary>>({});
+  const [earningsNowMs, setEarningsNowMs] = useState<number>(() => Date.now());
 
   // Draft editing state
   const [isEditingExisting, setIsEditingExisting] = useState(false);
@@ -1260,25 +1264,100 @@ export default function CreatorStudioPage() {
     deployWithOpeningTime(rawOpensMs);
   };
 
-  // Creator Escrow Payout Claim (Advance 30% / Balance 70%)
+  // Fetch live on-chain escrow vault summaries + tick countdown clock when My Earnings tab is open
+  useEffect(() => {
+    if (activeTab !== 'claims') return;
+    setEarningsNowMs(Date.now());
+    const ticker = setInterval(() => setEarningsNowMs(Date.now()), 30000);
+
+    const initializedBatches = Object.values(batchesByEdition)
+      .flat()
+      .filter((b) => b.chain_status === 'initialized');
+
+    if (initializedBatches.length > 0) {
+      Promise.all(
+        initializedBatches.map(async (b) => {
+          try {
+            const res = await backendApi.getBatchEscrow(b.id);
+            if (res?.escrow) return [b.id, res.escrow] as const;
+          } catch {
+            // Non-blocking fallback
+          }
+          return null;
+        })
+      ).then((entries) => {
+        const next: Record<string, backendApi.EscrowSummary> = {};
+        for (const e of entries) {
+          if (e) next[e[0]] = e[1];
+        }
+        if (Object.keys(next).length > 0) {
+          setEscrowByBatch((prev) => ({ ...prev, ...next }));
+        }
+      });
+    }
+
+    return () => clearInterval(ticker);
+  }, [activeTab, batchesByEdition]);
+
+  // Creator Escrow Payout Claim (Advance 30% / Balance 70%) — real Phantom sign + Solana broadcast
   const handleClaimPayout = async (batchId: string, action: 'advance' | 'balance') => {
     if (!signTransaction) {
-      showToast('Wallet Required', 'Please connect your seller authority wallet to claim funds.');
+      showToast('Wallet Required', 'Please connect your Phantom wallet to sign and claim funds.');
+      triggerConnect();
       return;
     }
 
+    const label = action === 'advance' ? '30% Advance' : '70% Balance';
     setClaimingBatchId(batchId);
+    setClaimingAction(action);
+    setClaimStep('prepare');
     try {
-      showToast('Preparing Claim', `Preparing ${action === 'advance' ? '30% Advance' : '70% Balance'} payout transaction...`);
-      const intent = await backendApi.prepareBatchAction(batchId, { action });
-      showToast('Claim Ready', 'Payout transaction prepared on-chain. Broadcasting to Devnet...');
-      // Intent prepared successfully
-      showToast('✓ Claim Recorded', `${action === 'advance' ? '30% Advance' : '70% Balance'} claim prepared on Solana!`);
+      const res = await executeVerifiedBatchClaim(batchId, action, signTransaction, (step) => {
+        setClaimStep(step);
+        if (step === 'sign') showToast('Confirm in Phantom', `Approve the ${label} payout transaction in Phantom.`);
+        if (step === 'submit') showToast('Broadcasting', 'Submitting payout claim to Solana Devnet...');
+        if (step === 'confirm') showToast('Confirming', 'Waiting for Solana confirmation...');
+      });
+
+      showToast('✓ Payout Claimed', `${label} transferred to your brand payout wallet on Solana!`);
+
+      // Refresh live on-chain escrow summary so claimed state & balances update immediately
+      try {
+        const refreshed = await backendApi.getBatchEscrow(batchId);
+        if (refreshed?.escrow) {
+          setEscrowByBatch((prev) => ({ ...prev, [batchId]: refreshed.escrow }));
+        }
+      } catch {
+        // Optimistically mark claimed if RPC is still finalizing
+        setEscrowByBatch((prev) => {
+          const cur = prev[batchId];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [batchId]: {
+              ...cur,
+              advance_claimed: action === 'advance' ? true : cur.advance_claimed,
+              balance_claimed: action === 'balance' ? true : cur.balance_claimed,
+            },
+          };
+        });
+      }
+
+      if (res?.signature) {
+        console.log(`⚡ Circuit: ${label} claimed — ${res.solscanUrl}`);
+      }
     } catch (err: any) {
       console.error('Claim error:', err);
-      showToast('✗ Claim Notice', err?.message || 'Payout claim window not yet open or already completed.');
+      const rawMsg = String(err?.message || err?.error || '');
+      if (/reject|cancel|denied/i.test(rawMsg)) {
+        showToast('Claim Cancelled', 'Transaction was cancelled in Phantom.');
+      } else {
+        showToast('✗ Claim Failed', parseSolanaError(err) || rawMsg || 'Payout window not yet open or already claimed.');
+      }
     } finally {
       setClaimingBatchId(null);
+      setClaimingAction(null);
+      setClaimStep('idle');
     }
   };
 
@@ -2701,94 +2780,329 @@ export default function CreatorStudioPage() {
           </div>
         )}
 
-        {/* ── TAB 4: MY EARNINGS ─────────────────────────────────────────────── */}
-        {activeTab === 'claims' && (
-          <div className="flex flex-col gap-6 animate-fade-in">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
-              <div>
-                <h2 className="text-2xl font-bold">My Earnings</h2>
-                <p className="text-xs text-[#888] mt-1">Direct production advances and balance claims.</p>
-              </div>
+        {/* ── TAB 4: MY EARNINGS & SALES ANALYTICS ─────────────────────────────── */}
+        {activeTab === 'claims' && (() => {
+          const allBatches = Object.entries(batchesByEdition).flatMap(([edId, list]) =>
+            list.map((b) => ({
+              batch: b,
+              edition: editions.find((e) => e.id === edId) || null,
+            }))
+          );
 
-              <div className="flex items-center gap-2">
-                <span className="text-[0.65rem] font-mono px-2.5 py-1 rounded-lg bg-white/[0.04] text-[#888] border border-white/10">
-                  7% Drop Protocol Fee
-                </span>
-              </div>
-            </div>
+          const formatExactDateTime = (ms: number) =>
+            new Date(ms).toLocaleString(undefined, {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric',
+              hour: 'numeric',
+              minute: '2-digit',
+            });
 
-            {/* Payout Milestone Policy Drawer (FAQ) */}
-            <details className="p-4 rounded-2xl bg-white/[0.02] border border-white/5 text-xs text-[#888] group">
-              <summary className="cursor-pointer font-mono text-white/80 hover:text-white flex items-center justify-between font-bold">
-                <span>How milestone escrow payouts work (FAQ)</span>
-                <span className="text-xs group-open:rotate-180 transition-transform">▾</span>
-              </summary>
-              <div className="mt-3 pt-3 border-t border-white/5 space-y-1.5 leading-relaxed text-[#aaa]">
-                <p>• <strong>30% Advance</strong> unlocks 48 hours after orders close to fund atelier fabric sourcing and manufacturing.</p>
-                <p>• <strong>70% Balance</strong> unlocks when the buyer confirms delivery (or automatically 7 days post-delivery if no complaints are filed).</p>
-                <p>• 7% Circuit platform protocol fee is applied upon settlement.</p>
-              </div>
-            </details>
+          const formatCountdown = (targetMs: number) => {
+            const diff = targetMs - earningsNowMs;
+            if (diff <= 0) return 'Now';
+            const totalMins = Math.floor(diff / 60000);
+            const days = Math.floor(totalMins / 1440);
+            const hrs = Math.floor((totalMins % 1440) / 60);
+            const mins = totalMins % 60;
+            if (days > 0) return `in ${days}d ${hrs}h`;
+            if (hrs > 0) return `in ${hrs}h ${mins}m`;
+            return `in ${Math.max(1, mins)}m`;
+          };
 
-            <div className="space-y-6">
-              {Object.entries(batchesByEdition).flatMap(([_, batches]) => batches).length === 0 ? (
-                <div className="card-glass p-12 text-center rounded-3xl border-white/10 text-xs text-[#888]">
-                  No active payout batches yet. Once your preorder drop concludes, your 30% advance and 70% balance payouts will unlock here.
+          // Aggregate studio-wide analytics
+          let totalActiveUnits = 0;
+          let totalCancelledUnits = 0;
+          let totalNetLamports = 0;
+          let totalClaimedLamports = 0;
+
+          const enrichedBatches = allBatches.map(({ batch: b, edition: ed }) => {
+            const bOrders = ordersByBatch[b.id] || [];
+            const activeOrders = bOrders.filter((o) => !o.cancelled);
+            const cancelledOrders = bOrders.filter((o) => o.cancelled);
+            const activeUnits = activeOrders.reduce((s, o) => s + (Number(o.quantity) || 1), 0);
+            const cancelledUnits = cancelledOrders.reduce((s, o) => s + (Number(o.quantity) || 1), 0);
+            const escrow = escrowByBatch[b.id];
+
+            const depositedLamports = escrow
+              ? Number(escrow.total_deposited || 0)
+              : bOrders.reduce((s, o) => s + Number(o.amount_lamports || 0), 0);
+            const cancelledLamports = escrow
+              ? Number(escrow.total_cancelled || 0) + Number(escrow.total_admin_refunded || 0)
+              : cancelledOrders.reduce((s, o) => s + Number(o.amount_lamports || 0), 0);
+            const netLamports = Math.max(0, depositedLamports - cancelledLamports);
+            const paidLamports = escrow ? Number(escrow.total_seller_paid || 0) : 0;
+
+            totalActiveUnits += activeUnits;
+            totalCancelledUnits += cancelledUnits;
+            totalNetLamports += netLamports;
+            totalClaimedLamports += paidLamports;
+
+            return {
+              batch: b,
+              edition: ed,
+              activeOrdersCount: activeOrders.length,
+              activeUnits,
+              cancelledUnits,
+              escrow,
+              netLamports,
+              paidLamports,
+            };
+          });
+
+          const totalNetSol = totalNetLamports / 1e9;
+          const totalClaimedSol = totalClaimedLamports / 1e9;
+          const totalInEscrowSol = Math.max(0, totalNetLamports - totalClaimedLamports) / 1e9;
+
+          return (
+            <div className="flex flex-col gap-5 animate-fade-in">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/10">
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-bold">My Earnings &amp; Sales Analytics</h2>
+                  <p className="text-xs text-[#888] mt-0.5">Live sales counts, escrow balances, exact payout unlock times, and on-chain claims.</p>
                 </div>
-              ) : (
-                Object.entries(batchesByEdition).flatMap(([_, batches]) => batches).map((b) => {
-                  const closesMs = new Date(b.closes_at).getTime();
-                  const releaseMs = new Date(b.release_at).getTime();
-                  const nowMs = Date.now();
 
-                  const advanceEligible = nowMs >= closesMs + 48 * 3600000;
-                  const balanceEligible = nowMs >= releaseMs + 7 * 86400000;
+                <div className="flex items-center gap-2">
+                  <span className="text-[0.65rem] font-mono px-2.5 py-1 rounded-lg bg-white/[0.04] text-[#888] border border-white/10">
+                    30% Advance · 70% Balance
+                  </span>
+                </div>
+              </div>
 
-                  return (
-                    <div key={b.id} className="card-glass p-8 rounded-3xl border-white/10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-                      <div className="flex flex-col gap-2">
-                        <div className="flex items-center gap-2 font-mono">
-                          <span className="text-xs font-bold uppercase text-white">{b.name}</span>
-                          <span className="text-[0.65rem] text-[#666] font-mono">({b.id.slice(0, 8)}...)</span>
+              {/* Studio-Wide KPI Summary Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3.5 sm:p-4">
+                  <span className="text-[0.6rem] font-mono uppercase tracking-wider text-[#777] block">Active Units Sold</span>
+                  <span className="text-xl sm:text-2xl font-bold text-white font-mono mt-1 block">{totalActiveUnits}</span>
+                  <span className="text-[0.62rem] font-mono text-[#777]">
+                    {totalCancelledUnits > 0 ? `${totalCancelledUnits} cancelled` : '0 cancellations'}
+                  </span>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3.5 sm:p-4">
+                  <span className="text-[0.6rem] font-mono uppercase tracking-wider text-[#777] block">Net Sales Volume</span>
+                  <span className="text-xl sm:text-2xl font-bold text-white font-mono mt-1 block">{totalNetSol.toFixed(4)} SOL</span>
+                  <span className="text-[0.62rem] font-mono text-emerald-400">
+                    ≈ ${(totalNetSol * liveSolPrice).toFixed(2)} USD
+                  </span>
+                </div>
+                <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-3.5 sm:p-4">
+                  <span className="text-[0.6rem] font-mono uppercase tracking-wider text-emerald-300/80 block">Already Claimed</span>
+                  <span className="text-xl sm:text-2xl font-bold text-emerald-300 font-mono mt-1 block">{totalClaimedSol.toFixed(4)} SOL</span>
+                  <span className="text-[0.62rem] font-mono text-emerald-400/70">
+                    ≈ ${(totalClaimedSol * liveSolPrice).toFixed(2)} USD
+                  </span>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3.5 sm:p-4">
+                  <span className="text-[0.6rem] font-mono uppercase tracking-wider text-[#777] block">In Escrow Vaults</span>
+                  <span className="text-xl sm:text-2xl font-bold text-amber-300 font-mono mt-1 block">{totalInEscrowSol.toFixed(4)} SOL</span>
+                  <span className="text-[0.62rem] font-mono text-[#777]">
+                    ≈ ${(totalInEscrowSol * liveSolPrice).toFixed(2)} USD
+                  </span>
+                </div>
+              </div>
+
+              {/* Payout Milestone Policy Drawer (FAQ) */}
+              <details className="p-3.5 rounded-2xl bg-white/[0.02] border border-white/5 text-xs text-[#888] group">
+                <summary className="cursor-pointer font-mono text-white/80 hover:text-white flex items-center justify-between font-bold">
+                  <span>How milestone escrow payouts work (FAQ)</span>
+                  <span className="text-xs group-open:rotate-180 transition-transform">▾</span>
+                </summary>
+                <div className="mt-3 pt-3 border-t border-white/5 space-y-1.5 leading-relaxed text-[#aaa]">
+                  <p>• <strong>30% Advance</strong> unlocks exactly <strong>48 hours after the drop closes</strong> to fund fabric sourcing and manufacturing.</p>
+                  <p>• <strong>70% Balance</strong> unlocks exactly <strong>7 days after the release date</strong> unless frozen by Admin due to an open dispute.</p>
+                  <p>• Funds transfer directly on Solana to your brand&apos;s designated payout wallet when you click Claim (if you skip the 30% advance, claiming the 70% balance pays 100% of net unpaid proceeds).</p>
+                </div>
+              </details>
+
+              <div className="space-y-4">
+                {enrichedBatches.length === 0 ? (
+                  <div className="card-glass p-10 text-center rounded-3xl border-white/10 text-xs text-[#888]">
+                    No active payout batches yet. Once you publish a drop, live sales analytics and 30%/70% payout windows will appear here.
+                  </div>
+                ) : (
+                  enrichedBatches.map(({ batch: b, edition: ed, activeOrdersCount, activeUnits, cancelledUnits, escrow, netLamports, paidLamports }) => {
+                    const closesMs = new Date(b.closes_at).getTime();
+                    const releaseMs = new Date(b.release_at).getTime();
+                    const advanceUnlockMs = escrow?.advance_eligible_at
+                      ? new Date(escrow.advance_eligible_at).getTime()
+                      : closesMs + 48 * 3600000;
+                    const balanceUnlockMs = escrow?.balance_eligible_at
+                      ? new Date(escrow.balance_eligible_at).getTime()
+                      : releaseMs + 7 * 86400000;
+
+                    const advanceClaimed = Boolean(escrow?.advance_claimed);
+                    const balanceClaimed = Boolean(escrow?.balance_claimed);
+                    const isFrozen = Boolean(escrow?.frozen);
+                    const advanceEligible = !advanceClaimed && !isFrozen && netLamports > 0 && earningsNowMs >= advanceUnlockMs;
+                    const balanceEligible = !balanceClaimed && !isFrozen && netLamports > 0 && earningsNowMs >= balanceUnlockMs;
+
+                    const netSol = netLamports / 1e9;
+                    const advanceSol = netSol * 0.3;
+                    const balanceSol = Math.max(0, netLamports - paidLamports) / 1e9;
+                    const maxSupply = Number(ed?.max_supply) || 0;
+
+                    const isClaimingThisAdvance = claimingBatchId === b.id && claimingAction === 'advance';
+                    const isClaimingThisBalance = claimingBatchId === b.id && claimingAction === 'balance';
+                    const stepLabel =
+                      claimStep === 'prepare'
+                        ? 'Preparing...'
+                        : claimStep === 'sign'
+                        ? 'Confirm in Phantom...'
+                        : claimStep === 'submit'
+                        ? 'Broadcasting...'
+                        : 'Confirming...';
+
+                    return (
+                      <div key={b.id} className="card-glass p-5 sm:p-6 rounded-2xl sm:rounded-3xl border-white/10 flex flex-col gap-4">
+                        {/* Batch Header */}
+                        <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-white/[0.07]">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm sm:text-base font-bold text-white">{ed?.name || b.name}</span>
+                              <span className="text-[0.62rem] font-mono text-[#777] px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/10">
+                                {b.name}
+                              </span>
+                              {isFrozen ? (
+                                <span className="text-[0.6rem] font-mono font-bold uppercase px-2 py-0.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/30">
+                                  🔒 Vault Frozen
+                                </span>
+                              ) : balanceClaimed ? (
+                                <span className="text-[0.6rem] font-mono font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                  ✓ Fully Settled
+                                </span>
+                              ) : advanceClaimed ? (
+                                <span className="text-[0.6rem] font-mono font-bold uppercase px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                                  30% Advance Claimed
+                                </span>
+                              ) : null}
+                            </div>
+                            {b.chain_vault_address && (
+                              <div className="flex flex-wrap items-center gap-3 mt-1 text-[0.65rem] font-mono text-[#777]">
+                                <span>Vault: {truncateAddress(b.chain_vault_address)}</span>
+                                <a
+                                  href={solanaExplorerAccountUrl(b.chain_vault_address)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-emerald-400 hover:text-emerald-300 underline"
+                                >
+                                  Inspect Escrow on Solana ↗
+                                </a>
+                              </div>
+                            )}
+                          </div>
+                          <div className="text-right font-mono">
+                            <span className="text-sm font-bold text-white block">{netSol.toFixed(4)} SOL</span>
+                            <span className="text-[0.62rem] text-emerald-400">≈ ${(netSol * liveSolPrice).toFixed(2)} USD net</span>
+                          </div>
                         </div>
-                        <div className="text-xs font-mono text-[#888] space-y-1">
-                          <div>30% Advance Window: {advanceEligible ? '🟢 Eligible to Claim' : `⏳ Eligible on ${new Date(closesMs + 48 * 3600000).toLocaleDateString()}`}</div>
-                          <div>70% Balance Window: {balanceEligible ? '🟢 Eligible to Claim' : `⏳ Eligible on ${new Date(releaseMs + 7 * 86400000).toLocaleDateString()}`}</div>
+
+                        {/* Per-Batch Sales & Payout Breakdown Grid */}
+                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                          <div className="rounded-xl bg-black/40 border border-white/10 p-3">
+                            <span className="text-[0.58rem] font-mono uppercase text-[#777] block">Units Purchased</span>
+                            <span className="text-sm font-bold text-white font-mono mt-0.5 block">
+                              {activeUnits}{maxSupply > 0 ? ` / ${maxSupply}` : ''} active
+                            </span>
+                            <span className="text-[0.6rem] font-mono text-[#777]">
+                              {activeOrdersCount} order{activeOrdersCount === 1 ? '' : 's'}{cancelledUnits > 0 ? ` · ${cancelledUnits} cancelled` : ''}
+                            </span>
+                          </div>
+
+                          <div className="rounded-xl bg-black/40 border border-white/10 p-3">
+                            <span className="text-[0.58rem] font-mono uppercase text-[#777] block">Paid Out So Far</span>
+                            <span className="text-sm font-bold text-emerald-300 font-mono mt-0.5 block">
+                              {(paidLamports / 1e9).toFixed(4)} SOL
+                            </span>
+                            <span className="text-[0.6rem] font-mono text-[#777]">
+                              {escrow?.seller_payment_wallet ? `To ${truncateAddress(escrow.seller_payment_wallet)}` : 'Brand payout wallet'}
+                            </span>
+                          </div>
+
+                          <div className="rounded-xl bg-black/40 border border-white/10 p-3">
+                            <span className="text-[0.58rem] font-mono uppercase text-[#777] block">30% Advance ({advanceSol.toFixed(4)} SOL)</span>
+                            {advanceClaimed ? (
+                              <span className="text-xs font-bold text-emerald-400 font-mono mt-0.5 block">✓ Claimed</span>
+                            ) : earningsNowMs >= advanceUnlockMs ? (
+                              <span className="text-xs font-bold text-emerald-300 font-mono mt-0.5 block">🟢 Eligible Now</span>
+                            ) : (
+                              <>
+                                <span className="text-[0.68rem] font-bold text-amber-300 font-mono mt-0.5 block">
+                                  ⏳ {formatCountdown(advanceUnlockMs)}
+                                </span>
+                                <span className="text-[0.58rem] font-mono text-[#888] block">
+                                  {formatExactDateTime(advanceUnlockMs)}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <div className="rounded-xl bg-black/40 border border-white/10 p-3">
+                            <span className="text-[0.58rem] font-mono uppercase text-[#777] block">70% Balance ({balanceSol.toFixed(4)} SOL)</span>
+                            {balanceClaimed ? (
+                              <span className="text-xs font-bold text-emerald-400 font-mono mt-0.5 block">✓ Claimed</span>
+                            ) : earningsNowMs >= balanceUnlockMs ? (
+                              <span className="text-xs font-bold text-emerald-300 font-mono mt-0.5 block">🟢 Eligible Now</span>
+                            ) : (
+                              <>
+                                <span className="text-[0.68rem] font-bold text-amber-300 font-mono mt-0.5 block">
+                                  ⏳ {formatCountdown(balanceUnlockMs)}
+                                </span>
+                                <span className="text-[0.58rem] font-mono text-[#888] block">
+                                  {formatExactDateTime(balanceUnlockMs)}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Claim Buttons */}
+                        <div className="flex flex-wrap gap-2.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleClaimPayout(b.id, 'advance')}
+                            disabled={claimingBatchId === b.id || advanceClaimed || !advanceEligible}
+                            className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider font-mono border transition-all disabled:cursor-not-allowed ${
+                              advanceClaimed
+                                ? 'bg-emerald-500/10 text-emerald-400/70 border-emerald-500/20'
+                                : advanceEligible
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
+                                  : 'bg-white/[0.02] text-[#666] border-white/10 opacity-60'
+                            }`}
+                          >
+                            {isClaimingThisAdvance
+                              ? stepLabel
+                              : advanceClaimed
+                                ? '✓ 30% Advance Claimed'
+                                : `Claim 30% Advance (${advanceSol.toFixed(4)} SOL)`}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleClaimPayout(b.id, 'balance')}
+                            disabled={claimingBatchId === b.id || balanceClaimed || !balanceEligible}
+                            className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider font-mono border transition-all disabled:cursor-not-allowed ${
+                              balanceClaimed
+                                ? 'bg-emerald-500/10 text-emerald-400/70 border-emerald-500/20'
+                                : balanceEligible
+                                  ? 'bg-white text-black border-white hover:bg-neutral-200'
+                                  : 'bg-white/[0.02] text-[#666] border-white/10 opacity-60'
+                            }`}
+                          >
+                            {isClaimingThisBalance
+                              ? stepLabel
+                              : balanceClaimed
+                                ? '✓ 70% Balance Claimed'
+                                : `Claim 70% Balance (${balanceSol.toFixed(4)} SOL)`}
+                          </button>
                         </div>
                       </div>
-
-                      <div className="flex flex-wrap gap-3">
-                        <button
-                          onClick={() => handleClaimPayout(b.id, 'advance')}
-                          disabled={claimingBatchId === b.id}
-                          className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider font-mono border transition-all ${
-                            advanceEligible
-                              ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/30'
-                              : 'bg-white/[0.02] text-[#666] border-white/10'
-                          }`}
-                        >
-                          {claimingBatchId === b.id ? 'Processing...' : 'Claim 30% Advance Payout'}
-                        </button>
-
-                        <button
-                          onClick={() => handleClaimPayout(b.id, 'balance')}
-                          disabled={claimingBatchId === b.id}
-                          className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider font-mono border transition-all ${
-                            balanceEligible
-                              ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/30'
-                              : 'bg-white/[0.02] text-[#666] border-white/10'
-                          }`}
-                        >
-                          {claimingBatchId === b.id ? 'Processing...' : 'Claim 70% Balance Payout'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
+                    );
+                  })
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
         {/* Schedule Adjustment Modal */}
         {scheduleWarningModal.isOpen && (
           <div className="fixed inset-0 z-[2000] flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in overflow-y-auto">
