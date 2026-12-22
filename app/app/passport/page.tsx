@@ -1755,7 +1755,9 @@ function PassportContent() {
             </div>
 
             <p className="text-xs text-[#999] leading-relaxed">
-              Cancelling signs an on-chain refund from the batch escrow vault directly back to your wallet and releases your reserved unit back to the drop. This action cannot be undone.
+              {(Number(order.quantity) || 1) > 1
+                ? `All ${Number(order.quantity)} pieces in this order share one on-chain escrow receipt. Cancelling signs a full refund for all ${Number(order.quantity)} pieces directly back to your wallet and releases all ${Number(order.quantity)} units back to the drop. This action cannot be undone.`
+                : 'Cancelling signs an on-chain refund from the batch escrow vault directly back to your wallet and releases your reserved unit back to the drop. This action cannot be undone.'}
             </p>
 
             {cancelError && (

@@ -554,6 +554,62 @@ export async function executeVerifiedBatchClaim(
 }
 
 /**
+ * Admin executes an on-chain escrow control action (freeze, unfreeze, refund, seller_payment, redirect).
+ * Broadcasts directly to Solana Devnet after admin wallet signature so Phantom priority-fee
+ * injection cannot trigger TRANSACTION_MISMATCH on /intents/:id/submit.
+ */
+export async function executeVerifiedAdminAction(
+  batchId: string,
+  payload: {
+    action: 'freeze' | 'unfreeze' | 'refund' | 'seller_payment' | 'redirect';
+    amount_lamports?: string;
+    recipient?: string;
+    reason?: string;
+    order_id?: string;
+  },
+  signTransaction: (tx: Transaction) => Promise<Transaction>
+) {
+  const intent = await backendApi.prepareBatchAction(batchId, payload);
+  const tx = Transaction.from(Buffer.from(intent.transaction_base64, 'base64'));
+  const signedTx = await signTransaction(tx);
+
+  const connection = new Connection(RPC_ENDPOINT, 'confirmed');
+  const rawTx = signedTx.serialize({ requireAllSignatures: false });
+  const signature = await connection.sendRawTransaction(rawTx, {
+    skipPreflight: false,
+    preflightCommitment: 'confirmed',
+    maxRetries: 3,
+  });
+
+  const blockhash = signedTx.recentBlockhash || tx.recentBlockhash;
+  if (blockhash && intent.last_valid_block_height) {
+    const confirmation = await connection.confirmTransaction(
+      {
+        signature,
+        blockhash,
+        lastValidBlockHeight: intent.last_valid_block_height,
+      },
+      'confirmed'
+    );
+    if (confirmation.value.err) {
+      throw new Error(`Admin on-chain action failed: ${JSON.stringify(confirmation.value.err)}`);
+    }
+  } else {
+    const confirmation = await connection.confirmTransaction(signature, 'confirmed');
+    if (confirmation.value.err) {
+      throw new Error(`Admin on-chain action failed: ${JSON.stringify(confirmation.value.err)}`);
+    }
+  }
+
+  return {
+    status: 'confirmed' as const,
+    intent_id: intent.intent_id,
+    signature,
+    solscanUrl: solscanTxUrl(signature),
+  };
+}
+
+/**
  * Seller initializes a batch and vault on Solana
  */
 export async function executeBatchInitialize(

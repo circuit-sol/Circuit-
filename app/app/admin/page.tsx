@@ -7,7 +7,7 @@ import { Transaction } from '@solana/web3.js';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { getEditions } from '@/lib/db';
 import * as backendApi from '@/lib/backendApi';
-import { fetchDropsUpgradeAuthority } from '@/lib/solana-service';
+import { fetchDropsUpgradeAuthority, executeVerifiedAdminAction } from '@/lib/solana-service';
 import { useAuth } from '@/lib/auth-context';
 import { getLiveSolPrice, DEFAULT_SOL_MARKET_PRICE } from '@/lib/price-service';
 import AdminNavbar from '@/components/AdminNavbar';
@@ -24,6 +24,7 @@ interface Order {
   created_at: string;
   size?: string;
   amount_usd: number;
+  amount_lamports?: string;
   garment_serial?: string;
 }
 
@@ -209,6 +210,7 @@ export default function AdminDashboard() {
             : o.amount_lamports
               ? (Number(BigInt(o.amount_lamports)) / 1e9) * priceRate
               : 0,
+          amount_lamports: o.amount_lamports ? String(o.amount_lamports) : undefined,
           garment_serial: o.garment_serial ? String(o.garment_serial) : undefined,
         });
       };
@@ -439,15 +441,14 @@ export default function AdminDashboard() {
     }
     setTogglingFreezeBatchId(batchId);
     try {
-      const intent = await backendApi.prepareBatchAction(batchId, {
-        action: freeze ? 'freeze' : 'unfreeze',
-        reason: freeze ? 'Admin payment hold activated' : 'Admin payment hold removed',
-      });
-      const tx = Transaction.from(Buffer.from(intent.transaction_base64, 'base64'));
-      const signed = await signTransaction(tx);
-      const signedBase64 = Buffer.from(signed.serialize()).toString('base64');
-      const sub = await backendApi.submitChainIntent(intent.intent_id, signedBase64);
-      await backendApi.confirmChainIntent(intent.intent_id, sub.signature);
+      await executeVerifiedAdminAction(
+        batchId,
+        {
+          action: freeze ? 'freeze' : 'unfreeze',
+          reason: freeze ? 'Admin payment hold activated' : 'Admin payment hold removed',
+        },
+        signTransaction
+      );
 
       setEscrowByBatchId((prev) => ({
         ...prev,
@@ -485,16 +486,18 @@ export default function AdminDashboard() {
         (action === 'freeze' || action === 'unfreeze' || action === 'refund' || action === 'pay_seller')
       ) {
         const chainAction = action === 'pay_seller' ? 'seller_payment' : action;
-        const intent = await backendApi.prepareBatchAction(batchId, {
-          action: chainAction,
-          ...(action === 'refund' ? { order_id: dispute.order_id } : {}),
-          reason: `Dispute ${action} for order ${dispute.order_id}`,
-        });
-        const tx = Transaction.from(Buffer.from(intent.transaction_base64, 'base64'));
-        const signed = await signTransaction(tx);
-        const signedBase64 = Buffer.from(signed.serialize()).toString('base64');
-        const sub = await backendApi.submitChainIntent(intent.intent_id, signedBase64);
-        await backendApi.confirmChainIntent(intent.intent_id, sub.signature);
+        const matchedOrder = orders.find((o) => o.id === dispute.order_id);
+        const rawLamports = matchedOrder?.amount_lamports ? String(matchedOrder.amount_lamports) : undefined;
+        await executeVerifiedAdminAction(
+          batchId,
+          {
+            action: chainAction,
+            ...(action === 'refund' ? { order_id: dispute.order_id } : {}),
+            ...((action === 'refund' || action === 'pay_seller') && rawLamports ? { amount_lamports: rawLamports } : {}),
+            reason: `Dispute ${action} for order ${dispute.order_id}`,
+          },
+          signTransaction
+        );
       }
 
       const backendStatus: backendApi.AdminReportStatus =

@@ -369,7 +369,8 @@ function DropPageContent() {
     selectedSize,
     pricesBySize: activeEdition?.prices_by_size,
     solRateUsd: solPrice,
-    extraUsd: deliveryFeeUsd,
+    // On-chain escrow charges garment price only; courier fees are settled separately on dispatch
+    extraUsd: 0,
   });
 
   const unitSol = pricing.unitSol;
@@ -868,9 +869,6 @@ function DropPageContent() {
                 <span className="text-[0.62rem] uppercase tracking-[0.18em] font-mono text-emerald-400 font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20">
                   {activeEdition.brand_name || activeEdition.brand?.name || 'Verified Atelier'}
                 </span>
-                <span className="text-[0.62rem] font-mono font-bold text-amber-400 bg-amber-400/10 border border-amber-400/20 px-2 py-0.5 rounded-full flex items-center gap-1">
-                  ★ 4.9 Verified Craft
-                </span>
               </div>
               {/* Brand Social & Support Links */}
               {activeEdition.social_links && (
@@ -1242,7 +1240,7 @@ function DropPageContent() {
                     <span>📍</span> Bonded Courier Delivery Address
                   </span>
                   <span className="text-[0.55rem] font-mono text-emerald-400">
-                    {Number(activeEdition?.delivery_fee_usd) > 0 ? `Fee: +$${Number(activeEdition.delivery_fee_usd).toFixed(2)} USD` : 'Free Delivery'}
+                    {Number(activeEdition?.delivery_fee_usd) > 0 ? `Courier Fee: +$${Number(activeEdition.delivery_fee_usd).toFixed(2)} USD (payable on dispatch)` : 'Free Delivery'}
                   </span>
                 </div>
 

@@ -145,7 +145,7 @@ export default function GarmentPassportPage() {
 
                 { k: 'Made by', v: 'Circuit', highlight: true },
 
-                { k: 'Royalty Rule', v: `7% on every resale`, highlight: true },
+                { k: 'Escrow Protection', v: `Solana Devnet Verified`, highlight: true },
               ].map((row, i, arr) => (
                 <div key={row.k} className={`flex justify-between items-center p-5 text-sm ${i < arr.length - 1 ? 'border-b border-white/[0.04]' : ''}`}>
                   <span className="text-[#666] font-medium">{row.k}</span>
