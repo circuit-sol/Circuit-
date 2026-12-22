@@ -20,7 +20,7 @@ const NAV_LINKS = [
 
 export default function Navbar({ customEditions }: { customEditions?: any[] }) {
   const pathname = usePathname();
-  const { user, isSignedIn, signOut, sessionExpired, clearSessionExpired } = useAuth();
+  const { user, isSignedIn, signOut, sessionExpired, clearSessionExpired, triggerConnect, isAuthenticating } = useAuth();
   const [editions, setEditions] = useState<any[]>(customEditions || []);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isSignInOpen, setIsSignInOpen] = useState(false);
@@ -435,14 +435,14 @@ export default function Navbar({ customEditions }: { customEditions?: any[] }) {
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                disabled={isAuthenticating}
                 onClick={() => {
-                  setSignInMode('signin');
-                  setIsSignInOpen(true);
                   clearSessionExpired();
+                  triggerConnect();
                 }}
-                className="px-3.5 py-1 rounded-full bg-white text-black font-bold text-[0.7rem] hover:bg-neutral-200 transition-colors"
+                className="px-3.5 py-1 rounded-full bg-white text-black font-bold text-[0.7rem] hover:bg-neutral-200 transition-colors disabled:opacity-50"
               >
-                Sign In
+                {isAuthenticating ? 'Signing In...' : 'Sign In'}
               </button>
               <button
                 type="button"

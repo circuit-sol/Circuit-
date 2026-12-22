@@ -208,6 +208,87 @@ export default function CreatorStudioPage() {
     pickup_instructions: 'Please present your digital passport reference upon collection.',
   });
 
+  const WIZARD_DRAFT_KEY = 'circuit_creator_wizard_draft';
+  const draftRestoredRef = useRef(false);
+
+  const clearWizardDraft = () => {
+    if (typeof window === 'undefined') return;
+    try {
+      sessionStorage.removeItem(WIZARD_DRAFT_KEY);
+    } catch (_) {}
+  };
+
+  // Restore unsaved wizard form draft on mount (so session expiry or refresh never loses form progress)
+  useEffect(() => {
+    if (typeof window === 'undefined' || draftRestoredRef.current) return;
+    try {
+      const raw = sessionStorage.getItem(WIZARD_DRAFT_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        const hasContent = Boolean(
+          saved?.editionForm?.name?.trim() ||
+          saved?.editionForm?.description?.trim() ||
+          saved?.editionForm?.price_usd ||
+          saved?.batchForm?.pickup_address?.trim()
+        );
+        if (hasContent) {
+          if (saved.editionForm) {
+            const safeImages = Array.isArray(saved.editionForm.images)
+              ? saved.editionForm.images.filter((img: any) => typeof img?.url === 'string' && !img.url.startsWith('blob:'))
+              : [];
+            setEditionForm((prev) => ({ ...prev, ...saved.editionForm, images: safeImages }));
+          }
+          if (saved.batchForm) {
+            setBatchForm((prev) => ({ ...prev, ...saved.batchForm }));
+          }
+          if (saved.wizardStep === 1 || saved.wizardStep === 2 || saved.wizardStep === 3) {
+            setWizardStep(saved.wizardStep);
+          }
+          if (saved.scheduleMode === 'immediate' || saved.scheduleMode === 'scheduled') {
+            setScheduleMode(saved.scheduleMode);
+          }
+          if (saved.isEditingExisting) {
+            setIsEditingExisting(true);
+            if (saved.editingEditionId) setEditingEditionId(saved.editingEditionId);
+            if (saved.editingBatchId) setEditingBatchId(saved.editingBatchId);
+            if (saved.editingBatchRevision) setEditingBatchRevision(saved.editingBatchRevision);
+          }
+        }
+      }
+    } catch (_) {}
+    draftRestoredRef.current = true;
+  }, []);
+
+  // Auto-save wizard form draft to sessionStorage so creators resume right where they stopped after re-signing in
+  useEffect(() => {
+    if (typeof window === 'undefined' || !draftRestoredRef.current || deployResult) return;
+    const hasContent = Boolean(
+      editionForm.name?.trim() ||
+      editionForm.description?.trim() ||
+      editionForm.price_usd ||
+      batchForm.pickup_address?.trim()
+    );
+    if (!hasContent) return;
+    try {
+      const serializableImages = (editionForm.images || [])
+        .filter((img) => typeof img?.url === 'string' && !img.url.startsWith('blob:'))
+        .map(({ url, tag, path }) => ({ url, tag, path }));
+      sessionStorage.setItem(
+        WIZARD_DRAFT_KEY,
+        JSON.stringify({
+          editionForm: { ...editionForm, images: serializableImages },
+          batchForm,
+          wizardStep,
+          scheduleMode,
+          isEditingExisting,
+          editingEditionId,
+          editingBatchId,
+          editingBatchRevision,
+        })
+      );
+    } catch (_) {}
+  }, [editionForm, batchForm, wizardStep, scheduleMode, isEditingExisting, editingEditionId, editingBatchId, editingBatchRevision, deployResult]);
+
   // Apply saved brand profile / previous drop defaults to a new drop form (all fields remain editable)
   const applyCreatorDefaults = (
     brandId: string | undefined,
@@ -555,6 +636,7 @@ export default function CreatorStudioPage() {
   };
 
   const handleResetToNew = () => {
+    clearWizardDraft();
     setIsEditingExisting(false);
     setEditingEditionId('');
     setEditingBatchId(null);
@@ -1201,6 +1283,7 @@ export default function CreatorStudioPage() {
         signTransaction
       );
 
+      clearWizardDraft();
       setDeployResult({
         editionId: slugId,
         batchId: targetBatchId,

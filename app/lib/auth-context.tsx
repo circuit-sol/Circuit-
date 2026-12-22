@@ -105,13 +105,15 @@ function isExplicitlyLoggedOut(): boolean {
   return localStorage.getItem('circuit_user_disconnected') === 'true';
 }
 
-function removeStoredSession() {
+function removeStoredSession(clearWallet = false) {
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem('circuit_token');
     localStorage.removeItem('circuit_wallet');
     localStorage.removeItem('circuit_email');
-    localStorage.removeItem('walletName');
+    if (clearWallet) {
+      localStorage.removeItem('walletName');
+    }
     localStorage.removeItem('circuit_last_order_tx');
     localStorage.removeItem('circuit_last_order_id');
   } catch (_) {}
@@ -501,7 +503,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     await disconnect();
     backendApi.setSessionToken(null);
-    removeStoredSession();
+    removeStoredSession(true);
     setUser(null);
     setNeedsEmail(false);
     setSessionExpired(false);
