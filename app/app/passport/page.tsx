@@ -426,6 +426,7 @@ function PassportContent() {
           try {
             const receipt = await fetchOnChainOrderReceipt(pdaParam);
             if (receipt) {
+              const isVoided = receipt.cancelled || receipt.isFullyRefunded;
               addOrMergeOrder({
                 id: orderIdParam || receipt.orderAddress,
                 order_address: receipt.orderAddress,
@@ -437,8 +438,8 @@ function PassportContent() {
                 purchased_at: receipt.purchasedAt,
                 created_at: receipt.purchasedAt,
                 cancel_until: receipt.cancelUntil,
-                cancelled: receipt.cancelled,
-                status: receipt.cancelled ? 'cancelled' : 'pending',
+                cancelled: isVoided,
+                status: isVoided ? 'cancelled' : 'pending',
                 drop_id: editionParam || undefined,
                 edition_id: editionParam || undefined,
                 is_public_verified: true,

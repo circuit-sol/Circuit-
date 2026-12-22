@@ -21,7 +21,7 @@ import {
 import { executeBatchInitialize, executeVerifiedBatchClaim, parseSolanaError } from '@/lib/solana-service';
 import { showToast } from '@/components/Toast';
 import PickupQrVerifier from '@/components/PickupQrVerifier';
-import { solscanTxUrl, solanaExplorerAccountUrl, truncateAddress } from '@/lib/utils';
+import { solscanTxUrl, solanaExplorerAccountUrl, truncateAddress, decodeUnitSizes } from '@/lib/utils';
 import { getLiveSolPrice, DEFAULT_SOL_MARKET_PRICE } from '@/lib/price-service';
 import { downloadOfficialProductionGuide, exportProductionPlannerExcel } from '@/lib/productionGuide';
 
@@ -109,6 +109,19 @@ export default function CreatorStudioPage() {
     delivery_fee_usd: 0 as string | number,
     delivery_notes: '',
   });
+
+  const isOrderActiveForProduction = (o: any): boolean => {
+    if (!o || o.cancelled) return false;
+    if (
+      o.amount_lamports &&
+      o.refunded_lamports &&
+      BigInt(o.amount_lamports) > BigInt(0) &&
+      BigInt(o.refunded_lamports) >= BigInt(o.amount_lamports)
+    ) {
+      return false;
+    }
+    return true;
+  };
 
   // Helper to slugify a name for collection URLs
   const slugify = (text: string) => {
@@ -1099,6 +1112,10 @@ export default function CreatorStudioPage() {
       return;
     }
 
+    if (selectedBrand?.suspended_at) {
+      showToast('Brand Suspended', selectedBrand.suspension_reason || 'Your brand is currently suspended by Circuit Admin and cannot publish new drops.');
+      return;
+    }
     setIsDeploying(true);
     setDeployResult(null);
 
@@ -1565,6 +1582,25 @@ export default function CreatorStudioPage() {
             </div>
           </div>
         </div>
+
+        {/* Brand Suspension Notice Banner */}
+        {selectedBrand?.suspended_at && (
+          <div className="mb-5 p-4 rounded-2xl bg-red-500/10 border border-red-500/35 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-400 shrink-0" />
+              <div>
+                <strong className="text-red-300 uppercase tracking-wider font-mono block">
+                  Brand Suspended — Publishing Paused
+                </strong>
+                <span className="text-red-200/80">
+                  {selectedBrand.suspension_reason
+                    ? `Reason: ${selectedBrand.suspension_reason}`
+                    : 'This brand has been temporarily suspended by Circuit Admin. Contact support to resolve open disputes.'}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Creator Account Onboarding Banner (shown when signed-in creator has no registered brand yet) */}
         {!loading && brands.length === 0 && (
@@ -2701,7 +2737,7 @@ export default function CreatorStudioPage() {
                     const firstEd = editions[0];
                     const firstBatches = firstEd ? batchesByEdition[firstEd.id] : [];
                     const firstBatch = firstBatches?.[0];
-                    const orders = firstBatch ? ordersByBatch[firstBatch.id] || [] : [];
+                    const orders = firstBatch ? (ordersByBatch[firstBatch.id] || []).filter(isOrderActiveForProduction) : [];
                     exportProductionPlannerExcel({
                       collectionName: firstEd?.name || 'Circuit Studio Collection',
                       brandName: selectedBrand?.name || 'Circuit Atelier',
@@ -2771,7 +2807,7 @@ export default function CreatorStudioPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              const allBatchOrders = batches.flatMap(b => ordersByBatch[b.id] || []);
+                              const allBatchOrders = batches.flatMap(b => (ordersByBatch[b.id] || []).filter(isOrderActiveForProduction));
                               exportProductionPlannerExcel({
                                 collectionName: ed?.name || editionId,
                                 brandName: selectedBrand?.name || 'Circuit Atelier',
@@ -2792,6 +2828,7 @@ export default function CreatorStudioPage() {
 
                       {batches.map((b) => {
                         const batchOrders = ordersByBatch[b.id] || [];
+                        const activeBatchOrders = batchOrders.filter(isOrderActiveForProduction);
                         const sizeCounts: Record<string, number> = {
                           Small: 0,
                           Medium: 0,
@@ -2799,9 +2836,12 @@ export default function CreatorStudioPage() {
                           'Extra Large': 0,
                         };
 
-                        batchOrders.forEach((o) => {
-                          const sz = o.size || 'Medium';
-                          sizeCounts[sz] = (sizeCounts[sz] || 0) + (o.quantity || 1);
+                        activeBatchOrders.forEach((o) => {
+                          const qty = Math.max(1, Number(o.quantity) || 1);
+                          const unitSizes = decodeUnitSizes(o.size, qty);
+                          unitSizes.forEach((sz) => {
+                            sizeCounts[sz] = (sizeCounts[sz] || 0) + 1;
+                          });
                         });
 
                         const totalCommitted = Object.values(sizeCounts).reduce((a, b) => a + b, 0);
@@ -2832,7 +2872,7 @@ export default function CreatorStudioPage() {
                                       embroiderySpec: ed?.embroidery,
                                       headpieceSpec: ed?.headpiece,
                                       pickupLocation: b.pickup_locations?.[0]?.name || b.pickup_locations?.[0]?.address,
-                                      orders: batchOrders,
+                                      orders: activeBatchOrders,
                                     });
                                     showToast('✓ Batch Planner Exported', `${b.name} production guide downloaded.`);
                                   }}
@@ -2918,8 +2958,8 @@ export default function CreatorStudioPage() {
 
           const enrichedBatches = allBatches.map(({ batch: b, edition: ed }) => {
             const bOrders = ordersByBatch[b.id] || [];
-            const activeOrders = bOrders.filter((o) => !o.cancelled);
-            const cancelledOrders = bOrders.filter((o) => o.cancelled);
+            const activeOrders = bOrders.filter(isOrderActiveForProduction);
+            const cancelledOrders = bOrders.filter((o) => !isOrderActiveForProduction(o));
             const activeUnits = activeOrders.reduce((s, o) => s + (Number(o.quantity) || 1), 0);
             const cancelledUnits = cancelledOrders.reduce((s, o) => s + (Number(o.quantity) || 1), 0);
             const escrow = escrowByBatch[b.id];
@@ -3033,8 +3073,9 @@ export default function CreatorStudioPage() {
                     const advanceClaimed = Boolean(escrow?.advance_claimed);
                     const balanceClaimed = Boolean(escrow?.balance_claimed);
                     const isFrozen = Boolean(escrow?.frozen);
-                    const advanceEligible = !advanceClaimed && !isFrozen && netLamports > 0 && earningsNowMs >= advanceUnlockMs;
-                    const balanceEligible = !balanceClaimed && !isFrozen && netLamports > 0 && earningsNowMs >= balanceUnlockMs;
+                    const isManualSettlement = Boolean(escrow?.manual_settlement);
+                    const advanceEligible = !advanceClaimed && !isFrozen && !isManualSettlement && netLamports > 0 && earningsNowMs >= advanceUnlockMs;
+                    const balanceEligible = !balanceClaimed && !isFrozen && !isManualSettlement && netLamports > 0 && earningsNowMs >= balanceUnlockMs;
 
                     const netSol = netLamports / 1e9;
                     const advanceSol = netSol * 0.3;
@@ -3065,6 +3106,10 @@ export default function CreatorStudioPage() {
                               {isFrozen ? (
                                 <span className="text-[0.6rem] font-mono font-bold uppercase px-2 py-0.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/30">
                                   🔒 Vault Frozen
+                                </span>
+                              ) : isManualSettlement ? (
+                                <span className="text-[0.6rem] font-mono font-bold uppercase px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                  ⚖ Manual Admin Settlement
                                 </span>
                               ) : balanceClaimed ? (
                                 <span className="text-[0.6rem] font-mono font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -3154,6 +3199,12 @@ export default function CreatorStudioPage() {
                             )}
                           </div>
                         </div>
+
+                        {isManualSettlement && !balanceClaimed && (
+                          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed">
+                            An admin dispute refund occurred on this vault, switching it to <strong>Manual Settlement</strong> on-chain. Remaining creator balance ({balanceSol.toFixed(4)} SOL) is disbursed directly by Circuit Admin after final settlement review.
+                          </div>
+                        )}
 
                         {/* Claim Buttons */}
                         <div className="flex flex-wrap gap-2.5 pt-1">

@@ -625,22 +625,36 @@ export async function executeBatchInitialize(
   const signature = submitRes.signature;
 
   let retries = 0;
-  while (retries < 15) {
+  const maxRetries = 25;
+  while (retries < maxRetries) {
     try {
       const confirmRes = await backendApi.confirmChainIntent(intent.intent_id, signature);
       if (confirmRes.status === 'confirmed') {
         return {
           ...confirmRes,
+          signature,
           solscanUrl: solscanTxUrl(signature),
         };
       }
-    } catch (err: unknown) {
-      if (retries >= 14) throw err;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
       retries++;
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    } catch (err: any) {
+      const status = err?.status;
+      if (status === 202 || err?.retry_after_seconds || err?.error === 'TRANSACTION_NOT_FINALIZED' || err?.error === 'CHAIN_ACCOUNT_NOT_FINALIZED') {
+        if (retries >= maxRetries - 1) throw err;
+        const delay = Math.max(2000, (Number(err?.retry_after_seconds) || 3) * 1000);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        retries++;
+        continue;
+      }
+      if (status === 400 || status === 401 || status === 403 || status === 404 || retries >= maxRetries - 1) {
+        throw err;
+      }
+      retries++;
+      await new Promise((resolve) => setTimeout(resolve, 2500));
     }
   }
-  throw new Error('Batch initialization confirmation timed out.');
+  throw new Error('Batch initialization confirmation timed out while waiting for Solana finalization.');
 }
 
 
@@ -880,6 +894,10 @@ export async function fetchOnChainSoldUnits(vaultAddresses: string[]): Promise<n
         const cancelled = data[141] !== 0;
         if (cancelled) continue;
         const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        const amountPaid = view.getBigUint64(109, true);
+        const refunded = view.getBigUint64(117, true);
+        // Exclude orders that were 100% refunded by Admin (admin_refund sets refunded_lamports = amount_paid)
+        if (amountPaid > BigInt(0) && refunded >= amountPaid) continue;
         units += view.getUint32(105, true);
       }
       return units;
@@ -899,6 +917,7 @@ export interface OnChainOrderReceipt {
   purchasedAt: string;
   cancelUntil: string;
   cancelled: boolean;
+  isFullyRefunded: boolean;
 }
 
 /**
@@ -919,11 +938,14 @@ export async function fetchOnChainOrderReceipt(orderPdaAddress: string): Promise
     const vaultAddress = new PublicKey(data.subarray(9, 41)).toBase58();
     const buyerWallet = new PublicKey(data.subarray(57, 89)).toBase58();
     const quantity = view.getUint32(105, true);
-    const amountLamports = view.getBigUint64(109, true).toString();
-    const refundedLamports = view.getBigUint64(117, true).toString();
+    const amountBig = view.getBigUint64(109, true);
+    const refundedBig = view.getBigUint64(117, true);
+    const amountLamports = amountBig.toString();
+    const refundedLamports = refundedBig.toString();
     const purchasedSec = Number(view.getBigInt64(125, true));
     const cancelUntilSec = Number(view.getBigInt64(133, true));
     const cancelled = data[141] !== 0;
+    const isFullyRefunded = amountBig > BigInt(0) && refundedBig >= amountBig;
 
     return {
       orderAddress: pubkey.toBase58(),
@@ -935,6 +957,7 @@ export async function fetchOnChainOrderReceipt(orderPdaAddress: string): Promise
       purchasedAt: new Date(purchasedSec * 1000).toISOString(),
       cancelUntil: new Date(cancelUntilSec * 1000).toISOString(),
       cancelled,
+      isFullyRefunded,
     };
   } catch {
     return null;

@@ -114,7 +114,15 @@ export default function PickupQrVerifier({ orders, editions }: PickupQrVerifierP
         return;
       }
 
-      const cancelled = chainReceipt ? chainReceipt.cancelled : Boolean(matchedOrder?.cancelled);
+      const matchedOrderRefunded = Boolean(
+        matchedOrder?.amount_lamports &&
+        matchedOrder?.refunded_lamports &&
+        BigInt(matchedOrder.amount_lamports) > BigInt(0) &&
+        BigInt(matchedOrder.refunded_lamports) >= BigInt(matchedOrder.amount_lamports)
+      );
+      const cancelled = chainReceipt
+        ? chainReceipt.cancelled || chainReceipt.isFullyRefunded
+        : Boolean(matchedOrder?.cancelled) || matchedOrderRefunded;
       const matchedEdition =
         editions.find((e) => e.id === editionId) ||
         editions.find((e) => e.id === (matchedOrder as any)?.edition_id);

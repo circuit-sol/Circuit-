@@ -107,12 +107,10 @@ export default function AdminDashboard() {
   const [escrowByBatchId, setEscrowByBatchId] = useState<
     Record<
       string,
-      {
+      Partial<backendApi.EscrowSummary> & {
         frozen: boolean;
         advance_claimed: boolean;
         balance_claimed: boolean;
-        total_deposited?: string;
-        total_seller_paid?: string;
       }
     >
   >({});
@@ -431,6 +429,44 @@ export default function AdminDashboard() {
       showToast('Update Failed', err?.message || 'Could not update collection status.');
     } finally {
       setTogglingFulfillId(null);
+    }
+  };
+
+  const handleManualSellerPayout = async (batchId: string, availableLamports: string) => {
+    if (!canExecuteEscrowActions || !signTransaction) {
+      showToast('Wallet Required', 'Connect the Full Admin wallet to release manual seller payouts.');
+      return;
+    }
+    setTogglingFreezeBatchId(batchId);
+    try {
+      await executeVerifiedAdminAction(
+        batchId,
+        {
+          action: 'seller_payment',
+          amount_lamports: availableLamports,
+          reason: 'Manual settlement seller balance payout',
+        },
+        signTransaction
+      );
+
+      setEscrowByBatchId((prev) => {
+        const cur = prev[batchId];
+        if (!cur) return prev;
+        const paid = BigInt(cur.total_seller_paid || '0') + BigInt(availableLamports);
+        return {
+          ...prev,
+          [batchId]: {
+            ...cur,
+            balance_claimed: true,
+            total_seller_paid: paid.toString(),
+          },
+        };
+      });
+      showToast('✓ Seller Balance Released', 'Remaining vault balance transferred to brand payout wallet on Solana.');
+    } catch (err: any) {
+      showToast('Payout Failed', err?.message || 'Could not release manual seller payout.');
+    } finally {
+      setTogglingFreezeBatchId(null);
     }
   };
 
@@ -1435,9 +1471,18 @@ export default function AdminDashboard() {
                     const escrow = escrowByBatchId[b.id];
                     const isLive = b.chain_status === 'initialized';
                     const isFrozen = Boolean(escrow?.frozen);
+                    const isManual = Boolean(escrow?.manual_settlement);
                     const advPaid = Boolean(escrow?.advance_claimed);
                     const balPaid = Boolean(escrow?.balance_claimed);
                     const busy = togglingFreezeBatchId === b.id;
+                    const availableBig = escrow
+                      ? BigInt(escrow.total_deposited || '0') +
+                        BigInt(escrow.total_topups || '0') -
+                        BigInt(escrow.total_cancelled || '0') -
+                        BigInt(escrow.total_admin_refunded || '0') -
+                        BigInt(escrow.total_seller_paid || '0') -
+                        BigInt(escrow.total_redirected || '0')
+                      : BigInt(0);
 
                     return (
                       <div key={b.id} className="card-glass p-4 rounded-2xl border border-white/10 space-y-3 text-xs">
@@ -1446,11 +1491,18 @@ export default function AdminDashboard() {
                             <div className="font-semibold text-white text-sm">{ed?.name || b.edition_id}</div>
                             <div className="text-[#888]">{brand?.name || 'Brand'} · {b.name}</div>
                           </div>
-                          {isFrozen && (
-                            <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[0.65rem] font-semibold">
-                              ❄️ Frozen
-                            </span>
-                          )}
+                          <div className="flex flex-wrap gap-1 justify-end">
+                            {isManual && (
+                              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[0.65rem] font-semibold">
+                                ⚖ Manual
+                              </span>
+                            )}
+                            {isFrozen && (
+                              <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[0.65rem] font-semibold">
+                                ❄️ Frozen
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/5">
                           <div>
@@ -1462,23 +1514,35 @@ export default function AdminDashboard() {
                           <div>
                             <span className="text-[#777] block">70% Balance</span>
                             <span className={balPaid ? 'text-emerald-400 font-medium' : 'text-amber-300'}>
-                              {balPaid ? '✅ Released' : '⏳ Pending'}
+                              {balPaid ? '✅ Released' : isManual ? '⚖ Manual Release' : '⏳ Pending'}
                             </span>
                           </div>
                         </div>
                         {isLive && !balPaid && canExecuteEscrowActions && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleEscrowFreezeToggle(b.id, !isFrozen)}
-                            className={`w-full py-2 rounded-xl text-xs font-semibold border ${
-                              isFrozen
-                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                                : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
-                            }`}
-                          >
-                            {busy ? 'Processing...' : isFrozen ? 'Unfreeze 70% Payout' : 'Freeze 70% Payout'}
-                          </button>
+                          <div className="flex flex-col gap-2">
+                            {isManual && availableBig > BigInt(0) && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleManualSellerPayout(b.id, availableBig.toString())}
+                                className="w-full py-2 rounded-xl text-xs font-semibold border bg-amber-500/20 text-amber-200 border-amber-500/40 hover:bg-amber-500/30 disabled:opacity-50"
+                              >
+                                {busy ? 'Processing...' : `Release ${(Number(availableBig) / 1e9).toFixed(4)} SOL to Brand`}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleEscrowFreezeToggle(b.id, !isFrozen)}
+                              className={`w-full py-2 rounded-xl text-xs font-semibold border ${
+                                isFrozen
+                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                  : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                              }`}
+                            >
+                              {busy ? 'Processing...' : isFrozen ? 'Unfreeze 70% Payout' : 'Freeze 70% Payout'}
+                            </button>
+                          </div>
                         )}
                       </div>
                     );
@@ -1505,9 +1569,18 @@ export default function AdminDashboard() {
                           const escrow = escrowByBatchId[b.id];
                           const isLive = b.chain_status === 'initialized';
                           const isFrozen = Boolean(escrow?.frozen);
+                          const isManual = Boolean(escrow?.manual_settlement);
                           const advPaid = Boolean(escrow?.advance_claimed);
                           const balPaid = Boolean(escrow?.balance_claimed);
                           const busy = togglingFreezeBatchId === b.id;
+                          const availableBig = escrow
+                            ? BigInt(escrow.total_deposited || '0') +
+                              BigInt(escrow.total_topups || '0') -
+                              BigInt(escrow.total_cancelled || '0') -
+                              BigInt(escrow.total_admin_refunded || '0') -
+                              BigInt(escrow.total_seller_paid || '0') -
+                              BigInt(escrow.total_redirected || '0')
+                            : BigInt(0);
 
                           return (
                             <tr key={b.id} className="hover:bg-white/[0.02]">
@@ -1524,9 +1597,13 @@ export default function AdminDashboard() {
                                 )}
                               </td>
                               <td className="p-4">
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                   {balPaid ? (
                                     <span className="text-emerald-400 font-medium">✅ Released</span>
+                                  ) : isManual ? (
+                                    <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[0.65rem] font-semibold">
+                                      ⚖ Manual Settlement
+                                    </span>
                                   ) : (
                                     <span className="text-amber-300">⏳ Pending</span>
                                   )}
@@ -1540,28 +1617,42 @@ export default function AdminDashboard() {
                               <td className="p-4 text-right">
                                 {!isLive ? (
                                   <span className="text-[#666]">Draft</span>
-                                ) : balPaid ? (
+                                ) : balPaid || (isManual && availableBig <= BigInt(0)) ? (
                                   <span className="text-[#666]">Settled</span>
                                 ) : !canExecuteEscrowActions ? (
                                   <span className="text-amber-300/80">View only</span>
-                                ) : isFrozen ? (
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => handleEscrowFreezeToggle(b.id, false)}
-                                    className="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-semibold disabled:opacity-50"
-                                  >
-                                    {busy ? 'Signing...' : 'Unfreeze'}
-                                  </button>
                                 ) : (
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => handleEscrowFreezeToggle(b.id, true)}
-                                    className="px-3.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 font-semibold disabled:opacity-50"
-                                  >
-                                    {busy ? 'Signing...' : 'Freeze'}
-                                  </button>
+                                  <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                                    {isManual && availableBig > BigInt(0) && (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => handleManualSellerPayout(b.id, availableBig.toString())}
+                                        className="px-3.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 font-semibold disabled:opacity-50"
+                                      >
+                                        {busy ? 'Signing...' : `Release ${(Number(availableBig) / 1e9).toFixed(4)} SOL`}
+                                      </button>
+                                    )}
+                                    {isFrozen ? (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => handleEscrowFreezeToggle(b.id, false)}
+                                        className="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-semibold disabled:opacity-50"
+                                      >
+                                        {busy ? 'Signing...' : 'Unfreeze'}
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => handleEscrowFreezeToggle(b.id, true)}
+                                        className="px-3.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 font-semibold disabled:opacity-50"
+                                      >
+                                        {busy ? 'Signing...' : 'Freeze'}
+                                      </button>
+                                    )}
+                                  </div>
                                 )}
                               </td>
                             </tr>

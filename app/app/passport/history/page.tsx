@@ -192,7 +192,8 @@ export default function HistoryPage() {
         if (!normalized) return;
         const sig = (normalized.tx_signature || normalized.purchase_signature || normalized.signature || '').trim().toLowerCase();
         const id = (normalized.id || '').trim().toLowerCase();
-        const escrow = (normalized.escrow_pda || normalized.order_address || normalized.vault_address || '').trim().toLowerCase();
+        // Never use shared batch vault_address for order deduplication (collapses distinct orders in the same batch)
+        const escrow = (normalized.order_address || normalized.escrow_pda || '').trim().toLowerCase();
 
         const isKnown = (sig && seenSignatures.has(sig)) ||
                         (id && seenIds.has(id)) ||
@@ -202,7 +203,7 @@ export default function HistoryPage() {
           const existing = rawHistoryOrders.find((e) => {
             const eSig = (e.tx_signature || e.purchase_signature || e.signature || '').trim().toLowerCase();
             const eId = (e.id || '').trim().toLowerCase();
-            const eEscrow = (e.escrow_pda || e.order_address || e.vault_address || '').trim().toLowerCase();
+            const eEscrow = (e.order_address || e.escrow_pda || '').trim().toLowerCase();
             return (sig && eSig && sig === eSig) ||
                    (id && eId && id === eId) ||
                    (escrow && eEscrow && escrow === eEscrow);
@@ -244,17 +245,25 @@ export default function HistoryPage() {
           } catch {}
         }
 
+        const isFullyRefunded = Boolean(
+          c.amount_lamports &&
+          c.refunded_lamports &&
+          BigInt(c.amount_lamports) > BigInt(0) &&
+          BigInt(c.refunded_lamports) >= BigInt(c.amount_lamports)
+        );
         const normalized = {
           id: c.id,
           drop_id: mappedEditionId,
           batch_id: c.batch_id,
           tx_signature: c.purchase_signature,
-          escrow_pda: c.vault_address || c.order_address,
+          order_address: c.order_address,
+          vault_address: c.vault_address,
+          escrow_pda: c.order_address,
           amount_usd: c.amount_lamports ? (Number(c.amount_lamports) / 1e9 * rate).toFixed(2) : ((c as any).amount_usd ? Number((c as any).amount_usd).toFixed(2) : '0.00'),
           amount_sol: c.amount_lamports ? (Number(c.amount_lamports) / 1e9).toFixed(3) : ((c as any).amount_usd ? (Number((c as any).amount_usd) / rate).toFixed(3) : '0.000'),
           size: c.size || 'M',
           quantity: c.quantity || 1,
-          status: c.cancelled ? 'cancelled' : (c.collected_at ? 'delivered' : 'pending'),
+          status: c.cancelled || isFullyRefunded ? 'cancelled' : (c.collected_at ? 'delivered' : 'pending'),
           created_at: c.created_at || c.purchased_at || new Date().toISOString(),
           garment_serial: c.garment_serial,
           shipment_details: c.collected_at ? 'Item collected from atelier pickup station.' : undefined,
@@ -342,7 +351,7 @@ export default function HistoryPage() {
               <div className="w-12 h-12 border-2 border-white/10 border-t-white rounded-full animate-spin" />
               <span className="text-xs font-mono text-[#888]">Finding your orders...</span>
             </div>
-          ) : !user?.email ? (
+          ) : !user?.email && orders.length === 0 ? (
             <div className="card-glass p-12 text-center max-w-xl mx-auto border-white/10 py-16">
               <div className="w-16 h-16 rounded-[1.5rem] bg-white/[0.03] border border-white/10 flex items-center justify-center mx-auto mb-8">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -370,7 +379,7 @@ export default function HistoryPage() {
               </div>
               <h2 className="text-2xl font-bold mb-4">No Orders Yet</h2>
               <p className="text-[#888] text-sm leading-relaxed mb-10 max-w-sm mx-auto">
-                No active orders found for <strong className="text-white">{user.email}</strong>. Once you reserve a piece, your order and digital passport will appear here.
+                No active orders found for <strong className="text-white">{user?.email || user?.walletAddress || 'your account'}</strong>. Once you reserve a piece, your order and digital passport will appear here.
               </p>
               <a href="/drop" className="btn-circuit mx-auto px-10 py-4 text-xs">
                 <span>Browse Drops Shop</span>

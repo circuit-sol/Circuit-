@@ -28,6 +28,7 @@ export default function ConfirmPage() {
   const { user, isSignedIn } = useAuth();
   const [latestOrder, setLatestOrder] = useState<any>(null);
   const [activeEdition, setActiveEdition] = useState<any>(null);
+  const [batchReleaseAt, setBatchReleaseAt] = useState<string | null>(null);
   const [txState, setTxState] = useState<TxState>('idle');
   const [txResult, setTxResult] = useState<TxResult>({});
   const [isSignInOpen, setIsSignInOpen] = useState(false);
@@ -96,7 +97,9 @@ export default function ConfirmPage() {
               drop_id: c.batch_id,
               batch_id: c.batch_id,
               tx_signature: c.purchase_signature,
-              escrow_pda: c.vault_address || c.order_address,
+              order_address: c.order_address,
+              vault_address: c.vault_address,
+              escrow_pda: c.order_address || c.vault_address,
               amount_usd: c.amount_lamports ? (Number(c.amount_lamports) / 1e9 * rate).toFixed(2) : ((c as any).amount_usd ? Number((c as any).amount_usd).toFixed(2) : '0.00'),
               size: c.size || 'M',
               quantity: c.quantity || 1,
@@ -149,6 +152,9 @@ export default function ConfirmPage() {
             if (bRes?.batch?.edition_id) {
               editionId = bRes.batch.edition_id;
             }
+            if (bRes?.batch?.release_at) {
+              setBatchReleaseAt(bRes.batch.release_at);
+            }
           } catch {}
         }
         if (editionId) {
@@ -179,6 +185,17 @@ export default function ConfirmPage() {
 
     if (!latestOrder) {
       showToast('No Order', 'You do not have any active order to finalize.');
+      return;
+    }
+
+    const collectionOpen = Boolean(
+      (batchReleaseAt && Date.now() >= new Date(batchReleaseAt).getTime()) ||
+      activeEdition?.fulfillment_status === 'ready_for_collection' ||
+      activeEdition?.fulfillment_status === 'fulfilled'
+    );
+    if (!collectionOpen) {
+      const releaseStr = batchReleaseAt ? new Date(batchReleaseAt).toLocaleDateString() : 'the scheduled release date';
+      showToast('Collection Not Open', `Item collection has not started yet. Pickup opens on ${releaseStr}.`);
       return;
     }
 

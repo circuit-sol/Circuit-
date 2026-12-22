@@ -1,4 +1,5 @@
 // app/lib/productionGuide.ts
+import { decodeUnitSizes } from './utils';
 
 export interface ProductionPlannerParams {
   collectionName: string;
@@ -22,6 +23,9 @@ export interface ProductionPlannerParams {
     required_by?: string;
     stage?: string;
     garment_serial?: string | number;
+    cancelled?: boolean;
+    amount_lamports?: string | number;
+    refunded_lamports?: string | number;
   }>;
 }
 
@@ -72,21 +76,43 @@ export function exportProductionPlannerExcel(params: ProductionPlannerParams) {
     params.headpieceSpec ? `Headpiece: ${params.headpieceSpec}` : '',
   ].filter(Boolean).join(' | ') || 'Standard Atelier Bespoke Cut';
 
-  if (params.orders && params.orders.length > 0) {
-    params.orders.forEach((ord, idx) => {
-      const serialLabel = ord.garment_serial ? `#${ord.garment_serial}` : `#${String(ord.order_number || idx + 1).padStart(2, '0')}`;
-      rows.push({
-        done: '☐',
-        item: collectionTitle,
-        sku: `CRCT-${ord.id ? ord.id.slice(0, 8).toUpperCase() : `UNIT-${idx + 1}`} (${serialLabel})`,
-        size: ord.size || 'M',
-        quantity: ord.quantity || 1,
-        colour: ord.color || 'Duchess Satin / Core Black',
-        specs: ord.notes || specsSummary,
-        location: ord.pickup_location || params.pickupLocation || 'Circuit Station',
-        requiredBy: ord.required_by || targetDate,
-        stage: ord.stage || 'In Production / Cutting',
-      });
+  const activeOrders = (params.orders || []).filter((ord) => {
+    if (ord.cancelled) return false;
+    if (
+      ord.amount_lamports &&
+      ord.refunded_lamports &&
+      BigInt(ord.amount_lamports) > BigInt(0) &&
+      BigInt(ord.refunded_lamports) >= BigInt(ord.amount_lamports)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  if (activeOrders.length > 0) {
+    activeOrders.forEach((ord, idx) => {
+      const qty = Math.max(1, Number(ord.quantity) || 1);
+      const unitSizes = decodeUnitSizes(ord.size, qty);
+      const baseSerial = ord.garment_serial ? parseInt(String(ord.garment_serial), 10) : NaN;
+
+      for (let u = 0; u < qty; u++) {
+        const serialNum = !isNaN(baseSerial) && baseSerial > 0 ? baseSerial + u : undefined;
+        const serialLabel = serialNum
+          ? `#${serialNum}`
+          : `#${String(ord.order_number || idx + 1).padStart(2, '0')}${qty > 1 ? `-${u + 1}` : ''}`;
+        rows.push({
+          done: '☐',
+          item: collectionTitle,
+          sku: `CRCT-${ord.id ? ord.id.slice(0, 8).toUpperCase() : `UNIT-${idx + 1}`} (${serialLabel})`,
+          size: unitSizes[u] || ord.size || 'Medium',
+          quantity: 1,
+          colour: ord.color || 'Atelier Core Palette',
+          specs: ord.notes || specsSummary,
+          location: ord.pickup_location || params.pickupLocation || 'Circuit Station',
+          requiredBy: ord.required_by || targetDate,
+          stage: ord.stage || 'In Production / Cutting',
+        });
+      }
     });
   } else {
     // Generate default size run matching the collection capacity
