@@ -1404,26 +1404,43 @@ export default function CreatorStudioPage() {
 
       showToast('✓ Payout Claimed', `${label} transferred to your brand payout wallet on Solana!`);
 
-      // Refresh live on-chain escrow summary so claimed state & balances update immediately
+      // Optimistically mark claimed right away (Solana finalized commitment takes ~25-35s,
+      // so GET /escrow may briefly still return the pre-finalized state right after 'confirmed')
+      setEscrowByBatch((prev) => {
+        const cur = prev[batchId];
+        if (!cur) return prev;
+        const net = Math.max(
+          0,
+          Number(cur.total_deposited || 0) - Number(cur.total_cancelled || 0) - Number(cur.total_admin_refunded || 0)
+        );
+        const alreadyPaid = Number(cur.total_seller_paid || 0);
+        const addedPaid =
+          action === 'advance'
+            ? Math.max(0, Math.floor(net * 0.3) - alreadyPaid)
+            : Math.max(0, net - alreadyPaid);
+        return {
+          ...prev,
+          [batchId]: {
+            ...cur,
+            advance_claimed: action === 'advance' ? true : cur.advance_claimed,
+            balance_claimed: action === 'balance' ? true : cur.balance_claimed,
+            total_seller_paid: String(alreadyPaid + addedPaid),
+          },
+        };
+      });
+
+      // Refresh live on-chain escrow summary once finalized state catches up
       try {
         const refreshed = await backendApi.getBatchEscrow(batchId);
-        if (refreshed?.escrow) {
+        if (
+          refreshed?.escrow &&
+          ((action === 'advance' && refreshed.escrow.advance_claimed) ||
+            (action === 'balance' && refreshed.escrow.balance_claimed))
+        ) {
           setEscrowByBatch((prev) => ({ ...prev, [batchId]: refreshed.escrow }));
         }
       } catch {
-        // Optimistically mark claimed if RPC is still finalizing
-        setEscrowByBatch((prev) => {
-          const cur = prev[batchId];
-          if (!cur) return prev;
-          return {
-            ...prev,
-            [batchId]: {
-              ...cur,
-              advance_claimed: action === 'advance' ? true : cur.advance_claimed,
-              balance_claimed: action === 'balance' ? true : cur.balance_claimed,
-            },
-          };
-        });
+        // Keep optimistic claimed state
       }
 
       if (res?.signature) {
