@@ -68,6 +68,8 @@ export default function AdminDashboard() {
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [loading, setLoading] = useState(true);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [adminRole, setAdminRole] = useState<AdminRole>(null);
@@ -289,6 +291,8 @@ export default function AdminDashboard() {
     } catch (err) {
       console.error('Failed to load admin data:', err);
     } finally {
+      setHasLoadedOnce(true);
+      setLastSyncedAt(Date.now());
       setLoading(false);
     }
   };
@@ -646,6 +650,8 @@ export default function AdminDashboard() {
     );
   }
 
+  const isInitialLoading = loading && !hasLoadedOnce;
+
   const roleBadge =
     adminRole === 'admin_authority'
       ? { label: 'Full Admin', cls: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30' }
@@ -684,7 +690,16 @@ export default function AdminDashboard() {
               <span className={`text-[0.68rem] px-2.5 py-0.5 rounded-full border font-medium ${roleBadge.cls}`}>
                 {roleBadge.label}
               </span>
-              {loading && <span className="text-xs text-[#777]">Refreshing...</span>}
+              {loading ? (
+                <span className="inline-flex items-center gap-1.5 text-[0.65rem] font-mono px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
+                  {hasLoadedOnce ? 'Syncing...' : 'Loading live data...'}
+                </span>
+              ) : lastSyncedAt ? (
+                <span className="text-[0.65rem] font-mono text-[#666]">
+                  Updated {new Date(lastSyncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                </span>
+              ) : null}
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Circuit Admin</h1>
             <p className="text-xs sm:text-sm text-[#888] mt-1">
@@ -737,17 +752,21 @@ export default function AdminDashboard() {
               >
                 <span>{tab.label}</span>
                 {tab.count !== null && (
-                  <span
-                    className={`text-[0.65rem] px-2 py-0.5 rounded-full ${
-                      active
-                        ? 'bg-black text-white'
-                        : 'alert' in tab && tab.alert
-                          ? 'bg-red-500/20 text-red-400 border border-red-500/30'
-                          : 'bg-white/10 text-white/80'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
+                  isInitialLoading ? (
+                    <span className="w-5 h-4 rounded-full bg-white/10 animate-pulse inline-block" />
+                  ) : (
+                    <span
+                      className={`text-[0.65rem] px-2 py-0.5 rounded-full ${
+                        active
+                          ? 'bg-black text-white'
+                          : 'alert' in tab && tab.alert
+                            ? 'bg-red-500/20 text-red-400 border border-red-500/30'
+                            : 'bg-white/10 text-white/80'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )
                 )}
               </button>
             );
@@ -768,8 +787,17 @@ export default function AdminDashboard() {
                   <span className="text-xs font-medium text-[#888]">Brands</span>
                   <span className="text-xs text-[#666] group-hover:text-white">Open →</span>
                 </div>
-                <div className="text-3xl font-bold text-white">{brands.length}</div>
-                <p className="text-xs text-[#777] mt-1.5">Onboarded brands & profiles</p>
+                {isInitialLoading ? (
+                  <div className="space-y-2 animate-pulse mt-1">
+                    <div className="h-8 w-14 rounded-lg bg-white/10" />
+                    <div className="h-3 w-32 rounded bg-white/[0.06]" />
+                  </div>
+                ) : (
+                  <>
+                    <div className="text-3xl font-bold text-white">{brands.length}</div>
+                    <p className="text-xs text-[#777] mt-1.5">Onboarded brands & profiles</p>
+                  </>
+                )}
               </button>
 
               <button
@@ -781,19 +809,28 @@ export default function AdminDashboard() {
                   <span className="text-xs font-medium text-[#888]">Collections</span>
                   <span className="text-xs text-[#666] group-hover:text-white">Open →</span>
                 </div>
-                <div className="text-3xl font-bold text-white">{editions.length}</div>
-                <p className="text-xs text-[#888] mt-1.5">
-                  <span className="text-emerald-400">{openCount} Open</span> ·{' '}
-                  <span className="text-amber-300">{closedCount} Closed</span> ·{' '}
-                  <span className="text-blue-400">{fulfilledCount} Fulfilled</span>
-                </p>
+                {isInitialLoading ? (
+                  <div className="space-y-2 animate-pulse mt-1">
+                    <div className="h-8 w-14 rounded-lg bg-white/10" />
+                    <div className="h-3 w-40 rounded bg-white/[0.06]" />
+                  </div>
+                ) : (
+                  <>
+                    <div className="text-3xl font-bold text-white">{editions.length}</div>
+                    <p className="text-xs text-[#888] mt-1.5">
+                      <span className="text-emerald-400">{openCount} Open</span> ·{' '}
+                      <span className="text-amber-300">{closedCount} Closed</span> ·{' '}
+                      <span className="text-blue-400">{fulfilledCount} Fulfilled</span>
+                    </p>
+                  </>
+                )}
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveTab('disputes')}
                 className={`card-glass p-5 rounded-2xl border text-left transition-all group ${
-                  unresolvedDisputes > 0
+                  !isInitialLoading && unresolvedDisputes > 0
                     ? 'border-red-500/40 bg-red-950/[0.08] hover:border-red-400'
                     : 'border-white/10 hover:border-white/30'
                 }`}
@@ -802,17 +839,26 @@ export default function AdminDashboard() {
                   <span className="text-xs font-medium text-[#888]">Dispute Tank</span>
                   <span className="text-xs text-[#666] group-hover:text-white">Open →</span>
                 </div>
-                <div className="text-3xl font-bold text-white flex items-center gap-2">
-                  <span>{unresolvedDisputes > 0 ? '🔴' : '🟢'}</span>
-                  <span>{unresolvedDisputes}</span>
-                </div>
-                <p className="text-xs mt-1.5">
-                  {unresolvedDisputes > 0 ? (
-                    <span className="text-red-400 font-medium">Action required</span>
-                  ) : (
-                    <span className="text-emerald-400">No open disputes</span>
-                  )}
-                </p>
+                {isInitialLoading ? (
+                  <div className="space-y-2 animate-pulse mt-1">
+                    <div className="h-8 w-16 rounded-lg bg-white/10" />
+                    <div className="h-3 w-28 rounded bg-white/[0.06]" />
+                  </div>
+                ) : (
+                  <>
+                    <div className="text-3xl font-bold text-white flex items-center gap-2">
+                      <span>{unresolvedDisputes > 0 ? '🔴' : '🟢'}</span>
+                      <span>{unresolvedDisputes}</span>
+                    </div>
+                    <p className="text-xs mt-1.5">
+                      {unresolvedDisputes > 0 ? (
+                        <span className="text-red-400 font-medium">Action required</span>
+                      ) : (
+                        <span className="text-emerald-400">No open disputes</span>
+                      )}
+                    </p>
+                  </>
+                )}
               </button>
 
               <button
@@ -824,10 +870,19 @@ export default function AdminDashboard() {
                   <span className="text-xs font-medium text-[#888]">Payments</span>
                   <span className="text-xs text-[#666] group-hover:text-white">Open →</span>
                 </div>
-                <div className="text-3xl font-bold text-white">${totalVolume.toFixed(0)}</div>
-                <p className="text-xs text-[#888] mt-1.5">
-                  {frozenCount > 0 ? `❄️ ${frozenCount} payout(s) frozen` : '30% & 70% payout status'}
-                </p>
+                {isInitialLoading ? (
+                  <div className="space-y-2 animate-pulse mt-1">
+                    <div className="h-8 w-24 rounded-lg bg-white/10" />
+                    <div className="h-3 w-36 rounded bg-white/[0.06]" />
+                  </div>
+                ) : (
+                  <>
+                    <div className="text-3xl font-bold text-white">${totalVolume.toFixed(0)}</div>
+                    <p className="text-xs text-[#888] mt-1.5">
+                      {frozenCount > 0 ? `❄️ ${frozenCount} payout(s) frozen` : '30% & 70% payout status'}
+                    </p>
+                  </>
+                )}
               </button>
             </div>
 
@@ -835,18 +890,45 @@ export default function AdminDashboard() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="card-glass p-5 rounded-2xl border border-white/10">
                 <span className="text-xs text-[#888] block">Total Held</span>
-                <span className="text-2xl font-bold text-white mt-1 block">${totalVolume.toFixed(2)}</span>
-                <span className="text-xs text-[#777] mt-1 block">Across {orders.length} order(s)</span>
+                {isInitialLoading ? (
+                  <div className="space-y-2 animate-pulse mt-2">
+                    <div className="h-7 w-28 rounded-md bg-white/10" />
+                    <div className="h-3 w-32 rounded bg-white/[0.06]" />
+                  </div>
+                ) : (
+                  <>
+                    <span className="text-2xl font-bold text-white mt-1 block">${totalVolume.toFixed(2)}</span>
+                    <span className="text-xs text-[#777] mt-1 block">Across {orders.length} order(s)</span>
+                  </>
+                )}
               </div>
               <div className="card-glass p-5 rounded-2xl border border-white/10">
                 <span className="text-xs text-[#888] block">30% Advance Pool</span>
-                <span className="text-2xl font-bold text-amber-300 mt-1 block">${advancePool.toFixed(2)}</span>
-                <span className="text-xs text-[#777] mt-1 block">Unlocks 48h after a drop closes</span>
+                {isInitialLoading ? (
+                  <div className="space-y-2 animate-pulse mt-2">
+                    <div className="h-7 w-28 rounded-md bg-amber-300/15" />
+                    <div className="h-3 w-40 rounded bg-white/[0.06]" />
+                  </div>
+                ) : (
+                  <>
+                    <span className="text-2xl font-bold text-amber-300 mt-1 block">${advancePool.toFixed(2)}</span>
+                    <span className="text-xs text-[#777] mt-1 block">Unlocks 48h after a drop closes</span>
+                  </>
+                )}
               </div>
               <div className="card-glass p-5 rounded-2xl border border-white/10">
                 <span className="text-xs text-[#888] block">70% Final Balance Pool</span>
-                <span className="text-2xl font-bold text-blue-400 mt-1 block">${balancePool.toFixed(2)}</span>
-                <span className="text-xs text-[#777] mt-1 block">Released after delivery</span>
+                {isInitialLoading ? (
+                  <div className="space-y-2 animate-pulse mt-2">
+                    <div className="h-7 w-28 rounded-md bg-blue-400/15" />
+                    <div className="h-3 w-32 rounded bg-white/[0.06]" />
+                  </div>
+                ) : (
+                  <>
+                    <span className="text-2xl font-bold text-blue-400 mt-1 block">${balancePool.toFixed(2)}</span>
+                    <span className="text-xs text-[#777] mt-1 block">Released after delivery</span>
+                  </>
+                )}
               </div>
             </div>
 
@@ -907,6 +989,20 @@ export default function AdminDashboard() {
               const selectedBrandEditions = selectedBrand
                 ? editions.filter((ed) => ed.brand_id === selectedBrand.id)
                 : [];
+
+              if (isInitialLoading) {
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {[0, 1, 2].map((idx) => (
+                      <div key={idx} className="card-glass p-5 rounded-2xl border border-white/10 space-y-3 animate-pulse">
+                        <div className="h-5 w-40 rounded bg-white/10" />
+                        <div className="h-3 w-24 rounded bg-white/[0.06]" />
+                        <div className="h-3 w-32 rounded bg-white/[0.06]" />
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
 
               if (filtered.length === 0) {
                 return (
@@ -1304,7 +1400,13 @@ export default function AdminDashboard() {
               </div>
 
               <div className="divide-y divide-white/5">
-                {editions.length === 0 ? (
+                {isInitialLoading ? (
+                  <div className="p-4 space-y-3 animate-pulse">
+                    {[0, 1, 2].map((idx) => (
+                      <div key={idx} className="h-10 rounded-xl bg-white/[0.05]" />
+                    ))}
+                  </div>
+                ) : editions.length === 0 ? (
                   <div className="p-8 text-center text-xs text-[#777]">No collections available.</div>
                 ) : (
                   editions.map((ed) => {
@@ -1351,6 +1453,20 @@ export default function AdminDashboard() {
                 if (disputeFilter === 'resolved') return d.status === 'resolved' || d.status === 'refunded' || d.status === 'dismissed';
                 return true;
               });
+
+              if (isInitialLoading) {
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {[0, 1, 2].map((idx) => (
+                      <div key={idx} className="card-glass p-5 rounded-2xl border border-white/10 space-y-3 animate-pulse">
+                        <div className="h-5 w-40 rounded bg-white/10" />
+                        <div className="h-3 w-24 rounded bg-white/[0.06]" />
+                        <div className="h-3 w-32 rounded bg-white/[0.06]" />
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
 
               if (filtered.length === 0) {
                 return (
@@ -1457,7 +1573,24 @@ export default function AdminDashboard() {
               </p>
             </div>
 
-            {allBatches.length === 0 ? (
+            {isInitialLoading ? (
+              <div className="space-y-3 animate-pulse">
+                {[0, 1, 2].map((idx) => (
+                  <div key={idx} className="card-glass p-5 rounded-2xl border border-white/10 flex flex-col gap-3">
+                    <div className="flex justify-between">
+                      <div className="h-4 w-48 rounded bg-white/10" />
+                      <div className="h-4 w-24 rounded bg-white/10" />
+                    </div>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="h-8 rounded bg-white/[0.06]" />
+                      <div className="h-8 rounded bg-white/[0.06]" />
+                      <div className="h-8 rounded bg-white/[0.06]" />
+                      <div className="h-8 rounded bg-white/[0.06]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : allBatches.length === 0 ? (
               <div className="card-glass p-10 rounded-2xl border border-dashed border-white/10 text-center text-sm text-[#888]">
                 No drops available for payment oversight yet.
               </div>

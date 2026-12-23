@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
@@ -64,6 +64,10 @@ export default function CreatorStudioPage() {
   const [claimingAction, setClaimingAction] = useState<'advance' | 'balance' | null>(null);
   const [claimStep, setClaimStep] = useState<'idle' | 'prepare' | 'sign' | 'submit' | 'confirm'>('idle');
   const [escrowByBatch, setEscrowByBatch] = useState<Record<string, backendApi.EscrowSummary>>({});
+  const [isSyncingEscrow, setIsSyncingEscrow] = useState(false);
+  const [escrowSyncedOnce, setEscrowSyncedOnce] = useState(false);
+  const [escrowFailedIds, setEscrowFailedIds] = useState<string[]>([]);
+  const [escrowLastSyncedAt, setEscrowLastSyncedAt] = useState<number | null>(null);
   const [earningsNowMs, setEarningsNowMs] = useState<number>(() => Date.now());
   const [statsBreakdownBatchId, setStatsBreakdownBatchId] = useState<string | null>(null);
 
@@ -1327,40 +1331,70 @@ export default function CreatorStudioPage() {
     deployWithOpeningTime(rawOpensMs);
   };
 
-  // Fetch live on-chain escrow vault summaries + tick countdown clock when My Earnings tab is open
+  // Fetch live on-chain escrow vault summaries (prefetched on studio load + refreshed on My Earnings tab)
+  const refreshEscrowSummaries = useCallback(async (batchMap: Record<string, backendApi.Batch[]>) => {
+    const initializedBatches = Object.values(batchMap)
+      .flat()
+      .filter((b) => b.chain_status === 'initialized');
+
+    if (initializedBatches.length === 0) {
+      setEscrowSyncedOnce(true);
+      setIsSyncingEscrow(false);
+      setEscrowFailedIds([]);
+      return;
+    }
+
+    setIsSyncingEscrow(true);
+    try {
+      const results = await Promise.all(
+        initializedBatches.map(async (b) => {
+          try {
+            const res = await backendApi.getBatchEscrow(b.id);
+            if (res?.escrow) return { id: b.id, escrow: res.escrow, ok: true as const };
+            return { id: b.id, escrow: null, ok: false as const };
+          } catch {
+            return { id: b.id, escrow: null, ok: false as const };
+          }
+        })
+      );
+
+      const next: Record<string, backendApi.EscrowSummary> = {};
+      const failed: string[] = [];
+      for (const r of results) {
+        if (r.ok && r.escrow) {
+          next[r.id] = r.escrow;
+        } else {
+          failed.push(r.id);
+        }
+      }
+
+      if (Object.keys(next).length > 0) {
+        setEscrowByBatch((prev) => ({ ...prev, ...next }));
+      }
+      setEscrowFailedIds(failed);
+      setEscrowLastSyncedAt(Date.now());
+    } finally {
+      setEscrowSyncedOnce(true);
+      setIsSyncingEscrow(false);
+    }
+  }, []);
+
+  // Prefetch escrow summaries as soon as batches load so My Earnings is instant (no 0.0000 SOL flash)
+  useEffect(() => {
+    if (loading) return;
+    refreshEscrowSummaries(batchesByEdition);
+  }, [loading, batchesByEdition, refreshEscrowSummaries]);
+
+  // Tick countdown clock & refresh on-chain escrow when My Earnings tab is open
   useEffect(() => {
     if (activeTab !== 'claims') return;
     setEarningsNowMs(Date.now());
     const ticker = setInterval(() => setEarningsNowMs(Date.now()), 30000);
-
-    const initializedBatches = Object.values(batchesByEdition)
-      .flat()
-      .filter((b) => b.chain_status === 'initialized');
-
-    if (initializedBatches.length > 0) {
-      Promise.all(
-        initializedBatches.map(async (b) => {
-          try {
-            const res = await backendApi.getBatchEscrow(b.id);
-            if (res?.escrow) return [b.id, res.escrow] as const;
-          } catch {
-            // Non-blocking fallback
-          }
-          return null;
-        })
-      ).then((entries) => {
-        const next: Record<string, backendApi.EscrowSummary> = {};
-        for (const e of entries) {
-          if (e) next[e[0]] = e[1];
-        }
-        if (Object.keys(next).length > 0) {
-          setEscrowByBatch((prev) => ({ ...prev, ...next }));
-        }
-      });
+    if (!loading) {
+      refreshEscrowSummaries(batchesByEdition);
     }
-
     return () => clearInterval(ticker);
-  }, [activeTab, batchesByEdition]);
+  }, [activeTab, loading, batchesByEdition, refreshEscrowSummaries]);
 
   // Creator Escrow Payout Claim (Advance 30% / Balance 70%) — real Phantom sign + Solana broadcast
   const handleClaimPayout = async (batchId: string, action: 'advance' | 'balance') => {
@@ -1593,7 +1627,7 @@ export default function CreatorStudioPage() {
         <div className="flex gap-1.5 sm:gap-2 border-b border-white/[0.06] pb-3 mb-5 overflow-x-auto no-scrollbar">
           {[
             { id: 'wizard', label: '1. Create a New Drop', icon: '🚀' },
-            { id: 'directory', label: `2. My Drops (${editions.length})`, icon: '📁' },
+            { id: 'directory', label: loading ? '2. My Drops' : `2. My Drops (${editions.length})`, icon: '📁' },
             { id: 'demand', label: '3. Production Guide', icon: '✂️' },
             { id: 'claims', label: '4. My Earnings', icon: '💰' },
           ].map((tab) => (
@@ -2580,7 +2614,18 @@ export default function CreatorStudioPage() {
               </button>
             </div>
 
-            {editions.length === 0 ? (
+            {loading ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+                {[0, 1, 2].map((idx) => (
+                  <div key={idx} className="card-glass p-6 rounded-3xl border-white/10 flex flex-col gap-4 animate-pulse">
+                    <div className="h-44 w-full rounded-2xl bg-white/[0.06]" />
+                    <div className="h-4 w-2/3 rounded bg-white/10" />
+                    <div className="h-3 w-1/2 rounded bg-white/[0.06]" />
+                    <div className="h-9 w-full rounded-xl bg-white/[0.06] mt-2" />
+                  </div>
+                ))}
+              </div>
+            ) : editions.length === 0 ? (
               <div className="card-glass p-12 text-center rounded-3xl border-white/10 flex flex-col items-center gap-4 py-16">
                 <div className="w-14 h-14 rounded-2xl bg-white/[0.03] border border-white/10 flex items-center justify-center text-2xl text-[#888]">
                   ✂
@@ -2957,16 +3002,41 @@ export default function CreatorStudioPage() {
           const totalNetSol = totalNetLamports / 1e9;
           const totalClaimedSol = totalClaimedLamports / 1e9;
           const totalInEscrowSol = Math.max(0, totalNetLamports - totalClaimedLamports) / 1e9;
+          const hasInitializedBatches = allBatches.some(({ batch: b }) => b.chain_status === 'initialized');
+          const isInitialEarningsLoading = loading || (hasInitializedBatches && !escrowSyncedOnce);
 
           return (
             <div className="flex flex-col gap-5 animate-fade-in">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/10">
                 <div>
-                  <h2 className="text-xl sm:text-2xl font-bold">My Earnings &amp; Sales Analytics</h2>
-                  <p className="text-xs text-[#888] mt-0.5">Live sales counts, escrow balances, exact payout unlock times, and on-chain claims.</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-xl sm:text-2xl font-bold">My Earnings &amp; Sales Analytics</h2>
+                    {(loading || isSyncingEscrow) && (
+                      <span className="inline-flex items-center gap-1.5 text-[0.62rem] font-mono px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
+                        Syncing on-chain...
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#888] mt-0.5">
+                    Live sales counts, escrow balances, exact payout unlock times, and on-chain claims.
+                    {escrowLastSyncedAt && !isSyncingEscrow && !loading && (
+                      <span className="ml-2 text-[#666] font-mono">
+                        · Updated {new Date(escrowLastSyncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                      </span>
+                    )}
+                  </p>
                 </div>
 
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => refreshEscrowSummaries(batchesByEdition)}
+                    disabled={loading || isSyncingEscrow}
+                    className="text-[0.65rem] font-mono px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] text-white/80 hover:text-white border border-white/10 transition-colors disabled:opacity-50"
+                  >
+                    {isSyncingEscrow ? 'Syncing...' : '↻ Refresh'}
+                  </button>
                   <span className="text-[0.65rem] font-mono px-2.5 py-1 rounded-lg bg-white/[0.04] text-[#888] border border-white/10">
                     30% Advance · 70% Balance
                   </span>
@@ -2977,31 +3047,67 @@ export default function CreatorStudioPage() {
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3.5 sm:p-4">
                   <span className="text-[0.6rem] font-mono uppercase tracking-wider text-[#777] block">Active Units Sold</span>
-                  <span className="text-xl sm:text-2xl font-bold text-white font-mono mt-1 block">{totalActiveUnits}</span>
-                  <span className="text-[0.62rem] font-mono text-[#777]">
-                    {totalCancelledUnits > 0 ? `${totalCancelledUnits} cancelled` : '0 cancellations'}
-                  </span>
+                  {loading ? (
+                    <div className="mt-2 space-y-2 animate-pulse">
+                      <div className="h-7 w-16 rounded-md bg-white/10" />
+                      <div className="h-3 w-24 rounded bg-white/[0.06]" />
+                    </div>
+                  ) : (
+                    <>
+                      <span className="text-xl sm:text-2xl font-bold text-white font-mono mt-1 block">{totalActiveUnits}</span>
+                      <span className="text-[0.62rem] font-mono text-[#777]">
+                        {totalCancelledUnits > 0 ? `${totalCancelledUnits} cancelled` : '0 cancellations'}
+                      </span>
+                    </>
+                  )}
                 </div>
                 <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3.5 sm:p-4">
                   <span className="text-[0.6rem] font-mono uppercase tracking-wider text-[#777] block">Net Sales Volume</span>
-                  <span className="text-xl sm:text-2xl font-bold text-white font-mono mt-1 block">{totalNetSol.toFixed(4)} SOL</span>
-                  <span className="text-[0.62rem] font-mono text-emerald-400">
-                    ≈ ${(totalNetSol * liveSolPrice).toFixed(2)} USD
-                  </span>
+                  {isInitialEarningsLoading ? (
+                    <div className="mt-2 space-y-2 animate-pulse">
+                      <div className="h-7 w-28 rounded-md bg-white/10" />
+                      <div className="h-3 w-20 rounded bg-white/[0.06]" />
+                    </div>
+                  ) : (
+                    <>
+                      <span className="text-xl sm:text-2xl font-bold text-white font-mono mt-1 block">{totalNetSol.toFixed(4)} SOL</span>
+                      <span className="text-[0.62rem] font-mono text-emerald-400">
+                        ≈ ${(totalNetSol * liveSolPrice).toFixed(2)} USD
+                      </span>
+                    </>
+                  )}
                 </div>
                 <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-3.5 sm:p-4">
                   <span className="text-[0.6rem] font-mono uppercase tracking-wider text-emerald-300/80 block">Already Claimed</span>
-                  <span className="text-xl sm:text-2xl font-bold text-emerald-300 font-mono mt-1 block">{totalClaimedSol.toFixed(4)} SOL</span>
-                  <span className="text-[0.62rem] font-mono text-emerald-400/70">
-                    ≈ ${(totalClaimedSol * liveSolPrice).toFixed(2)} USD
-                  </span>
+                  {isInitialEarningsLoading ? (
+                    <div className="mt-2 space-y-2 animate-pulse">
+                      <div className="h-7 w-28 rounded-md bg-emerald-400/15" />
+                      <div className="h-3 w-20 rounded bg-emerald-400/10" />
+                    </div>
+                  ) : (
+                    <>
+                      <span className="text-xl sm:text-2xl font-bold text-emerald-300 font-mono mt-1 block">{totalClaimedSol.toFixed(4)} SOL</span>
+                      <span className="text-[0.62rem] font-mono text-emerald-400/70">
+                        ≈ ${(totalClaimedSol * liveSolPrice).toFixed(2)} USD
+                      </span>
+                    </>
+                  )}
                 </div>
                 <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3.5 sm:p-4">
                   <span className="text-[0.6rem] font-mono uppercase tracking-wider text-[#777] block">In Escrow Vaults</span>
-                  <span className="text-xl sm:text-2xl font-bold text-amber-300 font-mono mt-1 block">{totalInEscrowSol.toFixed(4)} SOL</span>
-                  <span className="text-[0.62rem] font-mono text-[#777]">
-                    ≈ ${(totalInEscrowSol * liveSolPrice).toFixed(2)} USD
-                  </span>
+                  {isInitialEarningsLoading ? (
+                    <div className="mt-2 space-y-2 animate-pulse">
+                      <div className="h-7 w-28 rounded-md bg-amber-300/15" />
+                      <div className="h-3 w-20 rounded bg-white/[0.06]" />
+                    </div>
+                  ) : (
+                    <>
+                      <span className="text-xl sm:text-2xl font-bold text-amber-300 font-mono mt-1 block">{totalInEscrowSol.toFixed(4)} SOL</span>
+                      <span className="text-[0.62rem] font-mono text-[#777]">
+                        ≈ ${(totalInEscrowSol * liveSolPrice).toFixed(2)} USD
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -3019,7 +3125,35 @@ export default function CreatorStudioPage() {
               </details>
 
               <div className="space-y-4">
-                {enrichedBatches.length === 0 ? (
+                {loading ? (
+                  [0, 1].map((idx) => (
+                    <div key={idx} className="card-glass p-5 sm:p-6 rounded-2xl sm:rounded-3xl border-white/10 flex flex-col gap-4 animate-pulse">
+                      <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/[0.07]">
+                        <div className="space-y-2">
+                          <div className="h-5 w-52 rounded bg-white/10" />
+                          <div className="h-3 w-36 rounded bg-white/[0.06]" />
+                        </div>
+                        <div className="space-y-1.5 text-right">
+                          <div className="h-5 w-24 rounded bg-white/10 ml-auto" />
+                          <div className="h-3 w-20 rounded bg-white/[0.06] ml-auto" />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                        {[0, 1, 2, 3].map((cell) => (
+                          <div key={cell} className="rounded-xl bg-black/40 border border-white/10 p-3 space-y-2">
+                            <div className="h-2.5 w-20 rounded bg-white/[0.06]" />
+                            <div className="h-4 w-24 rounded bg-white/10" />
+                            <div className="h-2.5 w-16 rounded bg-white/[0.06]" />
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex gap-2.5">
+                        <div className="h-10 w-44 rounded-xl bg-white/[0.06]" />
+                        <div className="h-10 w-44 rounded-xl bg-white/[0.06]" />
+                      </div>
+                    </div>
+                  ))
+                ) : enrichedBatches.length === 0 ? (
                   <div className="card-glass p-10 text-center rounded-3xl border-white/10 text-xs text-[#888]">
                     No active payout batches yet. Once you publish a drop, live sales analytics and 30%/70% payout windows will appear here.
                   </div>
@@ -3038,8 +3172,12 @@ export default function CreatorStudioPage() {
                     const balanceClaimed = Boolean(escrow?.balance_claimed);
                     const isFrozen = Boolean(escrow?.frozen);
                     const isManualSettlement = Boolean(escrow?.manual_settlement);
-                    const advanceEligible = !advanceClaimed && !isFrozen && !isManualSettlement && netLamports > 0 && earningsNowMs >= advanceUnlockMs;
-                    const balanceEligible = !balanceClaimed && !isFrozen && !isManualSettlement && netLamports > 0 && earningsNowMs >= balanceUnlockMs;
+                    const isBatchEscrowFailed = b.chain_status === 'initialized' && !escrow && escrowFailedIds.includes(b.id);
+                    const isBatchEscrowLoading =
+                      b.chain_status === 'initialized' && !escrow && !isBatchEscrowFailed && (isSyncingEscrow || !escrowSyncedOnce);
+                    const escrowReady = b.chain_status !== 'initialized' || Boolean(escrow);
+                    const advanceEligible = escrowReady && !advanceClaimed && !isFrozen && !isManualSettlement && netLamports > 0 && earningsNowMs >= advanceUnlockMs;
+                    const balanceEligible = escrowReady && !balanceClaimed && !isFrozen && !isManualSettlement && netLamports > 0 && earningsNowMs >= balanceUnlockMs;
 
                     const netSol = netLamports / 1e9;
                     const advanceSol = netSol * 0.3;
@@ -3101,8 +3239,17 @@ export default function CreatorStudioPage() {
                             )}
                           </div>
                           <div className="text-right font-mono">
-                            <span className="text-sm font-bold text-white block">{netSol.toFixed(4)} SOL</span>
-                            <span className="text-[0.62rem] text-emerald-400">≈ ${(netSol * liveSolPrice).toFixed(2)} USD net</span>
+                            {isBatchEscrowLoading ? (
+                              <div className="space-y-1.5 animate-pulse">
+                                <div className="h-4 w-24 rounded bg-white/10 ml-auto" />
+                                <div className="h-3 w-20 rounded bg-white/[0.06] ml-auto" />
+                              </div>
+                            ) : (
+                              <>
+                                <span className="text-sm font-bold text-white block">{netSol.toFixed(4)} SOL</span>
+                                <span className="text-[0.62rem] text-emerald-400">≈ ${(netSol * liveSolPrice).toFixed(2)} USD net</span>
+                              </>
+                            )}
                           </div>
                         </div>
 
@@ -3134,17 +3281,44 @@ export default function CreatorStudioPage() {
 
                           <div className="rounded-xl bg-black/40 border border-white/10 p-3">
                             <span className="text-[0.58rem] font-mono uppercase text-[#777] block">Paid Out So Far</span>
-                            <span className="text-sm font-bold text-emerald-300 font-mono mt-0.5 block">
-                              {(paidLamports / 1e9).toFixed(4)} SOL
-                            </span>
-                            <span className="text-[0.6rem] font-mono text-[#777]">
-                              {escrow?.seller_payment_wallet ? `To ${truncateAddress(escrow.seller_payment_wallet)}` : 'Brand payout wallet'}
-                            </span>
+                            {isBatchEscrowLoading ? (
+                              <div className="mt-1.5 space-y-1.5 animate-pulse">
+                                <div className="h-4 w-24 rounded bg-emerald-400/15" />
+                                <div className="h-2.5 w-20 rounded bg-white/[0.06]" />
+                              </div>
+                            ) : isBatchEscrowFailed ? (
+                              <div className="mt-1 space-y-1">
+                                <span className="text-xs font-bold text-amber-300 font-mono block">— Unavailable</span>
+                                <button
+                                  type="button"
+                                  onClick={() => refreshEscrowSummaries(batchesByEdition)}
+                                  className="text-[0.6rem] font-mono text-emerald-400 hover:text-emerald-300 underline"
+                                >
+                                  Retry sync
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                <span className="text-sm font-bold text-emerald-300 font-mono mt-0.5 block">
+                                  {(paidLamports / 1e9).toFixed(4)} SOL
+                                </span>
+                                <span className="text-[0.6rem] font-mono text-[#777]">
+                                  {escrow?.seller_payment_wallet ? `To ${truncateAddress(escrow.seller_payment_wallet)}` : 'Brand payout wallet'}
+                                </span>
+                              </>
+                            )}
                           </div>
 
                           <div className="rounded-xl bg-black/40 border border-white/10 p-3">
-                            <span className="text-[0.58rem] font-mono uppercase text-[#777] block">30% Advance ({advanceSol.toFixed(4)} SOL)</span>
-                            {advanceClaimed ? (
+                            <span className="text-[0.58rem] font-mono uppercase text-[#777] block">
+                              30% Advance {isBatchEscrowLoading ? '' : `(${advanceSol.toFixed(4)} SOL)`}
+                            </span>
+                            {isBatchEscrowLoading ? (
+                              <div className="mt-1.5 space-y-1.5 animate-pulse">
+                                <div className="h-4 w-20 rounded bg-white/10" />
+                                <div className="h-2.5 w-24 rounded bg-white/[0.06]" />
+                              </div>
+                            ) : advanceClaimed ? (
                               <span className="text-xs font-bold text-emerald-400 font-mono mt-0.5 block">✓ Claimed</span>
                             ) : earningsNowMs >= advanceUnlockMs ? (
                               <span className="text-xs font-bold text-emerald-300 font-mono mt-0.5 block">🟢 Eligible Now</span>
@@ -3161,8 +3335,15 @@ export default function CreatorStudioPage() {
                           </div>
 
                           <div className="rounded-xl bg-black/40 border border-white/10 p-3">
-                            <span className="text-[0.58rem] font-mono uppercase text-[#777] block">70% Balance ({balanceSol.toFixed(4)} SOL)</span>
-                            {balanceClaimed ? (
+                            <span className="text-[0.58rem] font-mono uppercase text-[#777] block">
+                              70% Balance {isBatchEscrowLoading ? '' : `(${balanceSol.toFixed(4)} SOL)`}
+                            </span>
+                            {isBatchEscrowLoading ? (
+                              <div className="mt-1.5 space-y-1.5 animate-pulse">
+                                <div className="h-4 w-20 rounded bg-white/10" />
+                                <div className="h-2.5 w-24 rounded bg-white/[0.06]" />
+                              </div>
+                            ) : balanceClaimed ? (
                               <span className="text-xs font-bold text-emerald-400 font-mono mt-0.5 block">✓ Claimed</span>
                             ) : earningsNowMs >= balanceUnlockMs ? (
                               <span className="text-xs font-bold text-emerald-300 font-mono mt-0.5 block">🟢 Eligible Now</span>
@@ -3201,9 +3382,13 @@ export default function CreatorStudioPage() {
                           >
                             {isClaimingThisAdvance
                               ? stepLabel
-                              : advanceClaimed
-                                ? '✓ 30% Advance Claimed'
-                                : `Claim 30% Advance (${advanceSol.toFixed(4)} SOL)`}
+                              : isBatchEscrowLoading
+                                ? 'Syncing vault...'
+                                : isBatchEscrowFailed
+                                  ? 'Vault sync required'
+                                  : advanceClaimed
+                                    ? '✓ 30% Advance Claimed'
+                                    : `Claim 30% Advance (${advanceSol.toFixed(4)} SOL)`}
                           </button>
 
                           <button
@@ -3220,9 +3405,13 @@ export default function CreatorStudioPage() {
                           >
                             {isClaimingThisBalance
                               ? stepLabel
-                              : balanceClaimed
-                                ? '✓ 70% Balance Claimed'
-                                : `Claim 70% Balance (${balanceSol.toFixed(4)} SOL)`}
+                              : isBatchEscrowLoading
+                                ? 'Syncing vault...'
+                                : isBatchEscrowFailed
+                                  ? 'Vault sync required'
+                                  : balanceClaimed
+                                    ? '✓ 70% Balance Claimed'
+                                    : `Claim 70% Balance (${balanceSol.toFixed(4)} SOL)`}
                           </button>
                         </div>
                       </div>
