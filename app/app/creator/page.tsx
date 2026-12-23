@@ -544,53 +544,15 @@ export default function CreatorStudioPage() {
             const res = await backendApi.getMyBatches({ editionId: ed.id });
             if (res?.batches) {
               batchMap[ed.id] = res.batches;
-              // Fetch orders for active batches (combining on-chain batch orders with client receipts)
+              // Fetch authoritative on-chain batch orders strictly from backend (never merge browser localStorage,
+              // which causes cross-device discrepancies and inflates unit counts with stale test records)
               for (const b of res.batches) {
-                const batchOrdersMap = new Map<string, any>();
                 try {
                   const oRes = await backendApi.getBatchOrders(b.id);
-                  if (oRes?.orders && Array.isArray(oRes.orders)) {
-                    oRes.orders.forEach((o) => {
-                      const key = o.id || o.purchase_signature;
-                      if (key) batchOrdersMap.set(key, o);
-                    });
-                  }
-                } catch (_) {}
-
-                // Merge local cache orders for this batch or edition
-                if (typeof window !== 'undefined') {
-                  try {
-                    const localOrders = JSON.parse(localStorage.getItem('circuit_orders') || '[]');
-                    localOrders.forEach((o: any) => {
-                      if ((o.batch_id === b.id || o.drop_id === ed.id) && !o.cancelled) {
-                        const key = o.id || o.tx_signature;
-                        if (key && !batchOrdersMap.has(key)) {
-                          batchOrdersMap.set(key, {
-                            id: key,
-                            batch_id: b.id,
-                            user_id: o.user_id || user?.id || 'anonymous',
-                            buyer_wallet: o.buyer_wallet || o.wallet_address || user?.walletAddress || 'anonymous.sol',
-                            order_address: o.order_address || '',
-                            vault_address: o.vault_address || '',
-                            pickup_location_id: o.pickup_location_id || '',
-                            size: o.size || 'Medium',
-                            quantity: o.quantity || 1,
-                            amount_lamports: o.amount_lamports || '0',
-                            purchase_signature: o.tx_signature || '',
-                            purchased_at: o.created_at || new Date().toISOString(),
-                            cancel_until: new Date(Date.now() + 86400000).toISOString(),
-                            cancelled: false,
-                            refunded_lamports: '0',
-                          });
-                        }
-                      }
-                    });
-                  } catch (_) {}
-                }
-
-                if (batchOrdersMap.size > 0) {
-                  const resolvedList = Array.from(batchOrdersMap.values());
-                  setOrdersByBatch(prev => ({ ...prev, [b.id]: resolvedList }));
+                  const resolvedList = Array.isArray(oRes?.orders) ? oRes.orders : [];
+                  setOrdersByBatch((prev) => ({ ...prev, [b.id]: resolvedList }));
+                } catch (_) {
+                  setOrdersByBatch((prev) => ({ ...prev, [b.id]: prev[b.id] || [] }));
                 }
               }
             }
@@ -2982,6 +2944,7 @@ export default function CreatorStudioPage() {
               batch: b,
               edition: ed,
               activeOrdersCount: activeOrders.length,
+              cancelledOrdersCount: cancelledOrders.length,
               activeUnits,
               cancelledUnits,
               escrow,
@@ -3060,7 +3023,7 @@ export default function CreatorStudioPage() {
                     No active payout batches yet. Once you publish a drop, live sales analytics and 30%/70% payout windows will appear here.
                   </div>
                 ) : (
-                  enrichedBatches.map(({ batch: b, edition: ed, activeOrdersCount, activeUnits, cancelledUnits, escrow, netLamports, paidLamports }) => {
+                  enrichedBatches.map(({ batch: b, edition: ed, activeOrdersCount, cancelledOrdersCount, activeUnits, cancelledUnits, escrow, netLamports, paidLamports }) => {
                     const closesMs = new Date(b.closes_at).getTime();
                     const releaseMs = new Date(b.release_at).getTime();
                     const advanceUnlockMs = escrow?.advance_eligible_at
@@ -3079,7 +3042,8 @@ export default function CreatorStudioPage() {
 
                     const netSol = netLamports / 1e9;
                     const advanceSol = netSol * 0.3;
-                    const balanceSol = Math.max(0, netLamports - paidLamports) / 1e9;
+                    const balanceSliceSol = Math.max(0, netSol - advanceSol);
+                    const balanceSol = advanceClaimed ? Math.max(0, netLamports - paidLamports) / 1e9 : balanceSliceSol;
                     const maxSupply = Number(ed?.max_supply) || 0;
 
                     const isClaimingThisAdvance = claimingBatchId === b.id && claimingAction === 'advance';
@@ -3149,7 +3113,10 @@ export default function CreatorStudioPage() {
                               {activeUnits}{maxSupply > 0 ? ` / ${maxSupply}` : ''} active
                             </span>
                             <span className="text-[0.6rem] font-mono text-[#777]">
-                              {activeOrdersCount} order{activeOrdersCount === 1 ? '' : 's'}{cancelledUnits > 0 ? ` · ${cancelledUnits} cancelled` : ''}
+                              {activeOrdersCount} order{activeOrdersCount === 1 ? '' : 's'}
+                              {cancelledUnits > 0
+                                ? ` · ${cancelledOrdersCount} cancelled (${cancelledUnits} unit${cancelledUnits === 1 ? '' : 's'})`
+                                : ''}
                             </span>
                           </div>
 
