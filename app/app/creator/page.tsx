@@ -65,6 +65,7 @@ export default function CreatorStudioPage() {
   const [claimStep, setClaimStep] = useState<'idle' | 'prepare' | 'sign' | 'submit' | 'confirm'>('idle');
   const [escrowByBatch, setEscrowByBatch] = useState<Record<string, backendApi.EscrowSummary>>({});
   const [earningsNowMs, setEarningsNowMs] = useState<number>(() => Date.now());
+  const [statsBreakdownBatchId, setStatsBreakdownBatchId] = useState<string | null>(null);
 
   // Draft editing state
   const [isEditingExisting, setIsEditingExisting] = useState(false);
@@ -3108,7 +3109,18 @@ export default function CreatorStudioPage() {
                         {/* Per-Batch Sales & Payout Breakdown Grid */}
                         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
                           <div className="rounded-xl bg-black/40 border border-white/10 p-3">
-                            <span className="text-[0.58rem] font-mono uppercase text-[#777] block">Units Purchased</span>
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[0.58rem] font-mono uppercase text-[#777]">Units Purchased</span>
+                              <button
+                                type="button"
+                                onClick={() => setStatsBreakdownBatchId(b.id)}
+                                title="View full order & unit breakdown"
+                                aria-label="View order and unit breakdown"
+                                className="w-5 h-5 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/15 hover:border-white/40 text-[0.65rem] font-mono font-bold text-white/75 hover:text-white flex items-center justify-center transition-colors shrink-0"
+                              >
+                                i
+                              </button>
+                            </div>
                             <span className="text-sm font-bold text-white font-mono mt-0.5 block">
                               {activeUnits}{maxSupply > 0 ? ` / ${maxSupply}` : ''} active
                             </span>
@@ -3221,6 +3233,182 @@ export default function CreatorStudioPage() {
             </div>
           );
         })()}
+        {/* Order & Unit Breakdown Modal (from My Earnings ⓘ button) */}
+        {statsBreakdownBatchId && (() => {
+          const allBatchesFlat = Object.entries(batchesByEdition).flatMap(([edId, list]) =>
+            list.map((b) => ({ batch: b, edition: editions.find((e) => e.id === edId) || null }))
+          );
+          const match = allBatchesFlat.find((x) => x.batch.id === statsBreakdownBatchId);
+          if (!match) return null;
+
+          const bOrders = [...(ordersByBatch[match.batch.id] || [])].sort(
+            (a, b) =>
+              new Date(b.purchased_at || b.created_at || 0).getTime() -
+              new Date(a.purchased_at || a.created_at || 0).getTime()
+          );
+          const activeList = bOrders.filter(isOrderActiveForProduction);
+          const voidedList = bOrders.filter((o) => !isOrderActiveForProduction(o));
+          const activeUnitTotal = activeList.reduce((s, o) => s + (Number(o.quantity) || 1), 0);
+          const voidedUnitTotal = voidedList.reduce((s, o) => s + (Number(o.quantity) || 1), 0);
+          const multiUnitOrdersCount = bOrders.filter((o) => (Number(o.quantity) || 1) > 1).length;
+
+          const activeSizeBreakdown: Record<string, number> = {};
+          activeList.forEach((o) => {
+            decodeUnitSizes(o.size, Number(o.quantity) || 1).forEach((sz) => {
+              activeSizeBreakdown[sz] = (activeSizeBreakdown[sz] || 0) + 1;
+            });
+          });
+
+          return (
+            <div
+              className="fixed inset-0 z-[2000] flex items-start sm:items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md overflow-y-auto animate-fade-in"
+              onClick={() => setStatsBreakdownBatchId(null)}
+            >
+              <div
+                className="w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto my-auto rounded-3xl border border-white/15 bg-[#0b0b0c] p-5 sm:p-6 shadow-[0_30px_80px_rgba(0,0,0,0.85)] flex flex-col gap-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/10">
+                  <div>
+                    <span className="text-[0.6rem] font-mono uppercase tracking-[0.2em] text-emerald-400 block">
+                      Order &amp; Unit Breakdown
+                    </span>
+                    <h3 className="text-base sm:text-lg font-bold text-white">
+                      {match.edition?.name || match.batch.name}
+                    </h3>
+                    <span className="text-[0.68rem] font-mono text-[#777]">{match.batch.name}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStatsBreakdownBatchId(null)}
+                    className="w-8 h-8 rounded-full border border-white/15 text-white/70 hover:text-white hover:border-white/35 flex items-center justify-center text-sm shrink-0"
+                    aria-label="Close order breakdown"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {/* Top Summary Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono">
+                  <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
+                    <span className="text-[0.58rem] uppercase text-[#777] block">Total Orders</span>
+                    <span className="text-base font-bold text-white block mt-0.5">{bOrders.length}</span>
+                    <span className="text-[0.6rem] text-[#777]">{activeUnitTotal + voidedUnitTotal} total units</span>
+                  </div>
+                  <div className="rounded-xl bg-emerald-500/[0.06] border border-emerald-500/25 p-3">
+                    <span className="text-[0.58rem] uppercase text-emerald-300/80 block">Active</span>
+                    <span className="text-base font-bold text-emerald-300 block mt-0.5">
+                      {activeUnitTotal}{match.edition?.max_supply ? ` / ${match.edition.max_supply}` : ''} units
+                    </span>
+                    <span className="text-[0.6rem] text-emerald-400/75">{activeList.length} order{activeList.length === 1 ? '' : 's'}</span>
+                  </div>
+                  <div className="rounded-xl bg-red-500/[0.06] border border-red-500/25 p-3">
+                    <span className="text-[0.58rem] uppercase text-red-300/80 block">Cancelled / Refunded</span>
+                    <span className="text-base font-bold text-red-300 block mt-0.5">{voidedUnitTotal} units</span>
+                    <span className="text-[0.6rem] text-red-400/75">{voidedList.length} order{voidedList.length === 1 ? '' : 's'}</span>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
+                    <span className="text-[0.58rem] uppercase text-[#777] block">Multi-Unit Orders</span>
+                    <span className="text-base font-bold text-white block mt-0.5">{multiUnitOrdersCount}</span>
+                    <span className="text-[0.6rem] text-[#777]">Orders with 2+ units</span>
+                  </div>
+                </div>
+
+                {/* Active Size Distribution */}
+                {Object.keys(activeSizeBreakdown).length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                    <span className="text-[0.62rem] uppercase text-[#777]">Active Sizes:</span>
+                    {Object.entries(activeSizeBreakdown).map(([sz, count]) => (
+                      <span
+                        key={sz}
+                        className="px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/10 text-white/90 text-[0.68rem]"
+                      >
+                        {sz}: <strong className="text-emerald-300">{count}</strong>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Per-Order Audit List */}
+                <div className="flex flex-col gap-2 max-h-72 overflow-y-auto pr-1">
+                  {bOrders.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-[#777] rounded-xl border border-white/10">
+                      No orders recorded for this batch yet.
+                    </div>
+                  ) : (
+                    bOrders.map((o) => {
+                      const active = isOrderActiveForProduction(o);
+                      const qty = Number(o.quantity) || 1;
+                      const decodedSizes = decodeUnitSizes(o.size, qty);
+                      const sizeSummary = Array.from(new Set(decodedSizes)).length === 1
+                        ? decodedSizes[0]
+                        : decodedSizes.join(', ');
+                      const solAmt = o.amount_lamports ? (Number(o.amount_lamports) / 1e9).toFixed(4) : '0.0000';
+                      const ts = o.purchased_at || o.created_at;
+
+                      return (
+                        <div
+                          key={o.id}
+                          className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                            active
+                              ? 'border-white/10 bg-white/[0.02]'
+                              : 'border-red-500/20 bg-red-500/[0.04] opacity-80'
+                          }`}
+                        >
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[0.58rem] font-mono font-bold uppercase ${
+                                  active
+                                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                    : 'bg-red-500/15 text-red-300 border border-red-500/30'
+                                }`}
+                              >
+                                {active ? 'Active' : o.cancelled ? 'Cancelled' : 'Refunded'}
+                              </span>
+                              <span className="font-mono font-bold text-white">
+                                {qty} unit{qty === 1 ? '' : 's'} · {sizeSummary}
+                              </span>
+                              {o.garment_serial && active && (
+                                <span className="text-[0.62rem] font-mono text-amber-300">
+                                  #{o.garment_serial}{qty > 1 ? `–#${Number(o.garment_serial) + qty - 1}` : ''}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-[0.62rem] font-mono text-[#777]">
+                              <span>Buyer: {o.buyer_wallet ? truncateAddress(o.buyer_wallet) : '—'}</span>
+                              {ts && (
+                                <span>
+                                  · {new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3 font-mono shrink-0">
+                            <span className={`font-bold ${active ? 'text-white' : 'text-red-300 line-through'}`}>
+                              {solAmt} SOL
+                            </span>
+                            {o.order_address && (
+                              <a
+                                href={solanaExplorerAccountUrl(o.order_address)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[0.62rem] text-emerald-400 hover:text-emerald-300 underline"
+                              >
+                                PDA ↗
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Schedule Adjustment Modal */}
         {scheduleWarningModal.isOpen && (
           <div className="fixed inset-0 z-[2000] flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in overflow-y-auto">
