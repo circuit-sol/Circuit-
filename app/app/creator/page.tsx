@@ -3366,53 +3366,75 @@ export default function CreatorStudioPage() {
                           </div>
                         )}
 
-                        {/* Claim Buttons */}
-                        <div className="flex flex-wrap gap-2.5 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => handleClaimPayout(b.id, 'advance')}
-                            disabled={claimingBatchId === b.id || advanceClaimed || !advanceEligible}
-                            className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider font-mono border transition-all disabled:cursor-not-allowed ${
-                              advanceClaimed
-                                ? 'bg-emerald-500/10 text-emerald-400/70 border-emerald-500/20'
-                                : advanceEligible
-                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
-                                  : 'bg-white/[0.02] text-[#666] border-white/10 opacity-60'
-                            }`}
-                          >
-                            {isClaimingThisAdvance
-                              ? stepLabel
-                              : isBatchEscrowLoading
-                                ? 'Syncing vault...'
-                                : isBatchEscrowFailed
-                                  ? 'Vault sync required'
-                                  : advanceClaimed
-                                    ? '✓ 30% Advance Claimed'
+                        {/* Claim Buttons — strictly gated by on-chain unlock time & escrow state */}
+                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                          {isBatchEscrowLoading ? (
+                            <span className="px-4 py-2.5 rounded-xl text-xs font-mono text-[#777] bg-white/[0.02] border border-white/10">
+                              Syncing vault...
+                            </span>
+                          ) : isBatchEscrowFailed ? (
+                            <button
+                              type="button"
+                              onClick={() => refreshEscrowSummaries(batchesByEdition)}
+                              className="px-4 py-2.5 rounded-xl text-xs font-mono font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 transition-colors"
+                            >
+                              ↻ Retry Vault Sync
+                            </button>
+                          ) : (
+                            <>
+                              {/* 30% Advance Action / Lock Status */}
+                              {advanceClaimed ? (
+                                <span className="px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider font-mono bg-emerald-500/10 text-emerald-400/80 border border-emerald-500/20">
+                                  ✓ 30% Advance Claimed
+                                </span>
+                              ) : advanceEligible ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleClaimPayout(b.id, 'advance')}
+                                  disabled={claimingBatchId === b.id}
+                                  className="px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider font-mono border bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                                >
+                                  {isClaimingThisAdvance
+                                    ? stepLabel
                                     : `Claim 30% Advance (${advanceSol.toFixed(4)} SOL)`}
-                          </button>
+                                </button>
+                              ) : !balanceClaimed && !isFrozen && !isManualSettlement && netLamports > 0 ? (
+                                <span className="px-3.5 py-2.5 rounded-xl text-xs font-mono text-[#888] bg-white/[0.02] border border-white/10">
+                                  🔒 30% Advance unlocks {formatCountdown(advanceUnlockMs)} ({formatExactDateTime(advanceUnlockMs)})
+                                </span>
+                              ) : null}
 
-                          <button
-                            type="button"
-                            onClick={() => handleClaimPayout(b.id, 'balance')}
-                            disabled={claimingBatchId === b.id || balanceClaimed || !balanceEligible}
-                            className={`px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider font-mono border transition-all disabled:cursor-not-allowed ${
-                              balanceClaimed
-                                ? 'bg-emerald-500/10 text-emerald-400/70 border-emerald-500/20'
-                                : balanceEligible
-                                  ? 'bg-white text-black border-white hover:bg-neutral-200'
-                                  : 'bg-white/[0.02] text-[#666] border-white/10 opacity-60'
-                            }`}
-                          >
-                            {isClaimingThisBalance
-                              ? stepLabel
-                              : isBatchEscrowLoading
-                                ? 'Syncing vault...'
-                                : isBatchEscrowFailed
-                                  ? 'Vault sync required'
-                                  : balanceClaimed
-                                    ? '✓ 70% Balance Claimed'
+                              {/* 70% Final Balance Action / Lock Status */}
+                              {balanceClaimed ? (
+                                <span className="px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider font-mono bg-emerald-500/10 text-emerald-400/80 border border-emerald-500/20">
+                                  ✓ Final Balance Claimed
+                                </span>
+                              ) : isFrozen ? (
+                                <span className="px-3.5 py-2.5 rounded-xl text-xs font-mono text-red-300 bg-red-500/10 border border-red-500/25">
+                                  🔒 Payout Held — Under Admin Review
+                                </span>
+                              ) : isManualSettlement ? (
+                                <span className="px-3.5 py-2.5 rounded-xl text-xs font-mono text-amber-300 bg-amber-500/10 border border-amber-500/25">
+                                  ⚖ Final Balance Pending Admin Settlement
+                                </span>
+                              ) : balanceEligible ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleClaimPayout(b.id, 'balance')}
+                                  disabled={claimingBatchId === b.id}
+                                  className="px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider font-mono border bg-white text-black border-white hover:bg-neutral-200 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                                >
+                                  {isClaimingThisBalance
+                                    ? stepLabel
                                     : `Claim 70% Balance (${balanceSol.toFixed(4)} SOL)`}
-                          </button>
+                                </button>
+                              ) : netLamports > 0 ? (
+                                <span className="px-3.5 py-2.5 rounded-xl text-xs font-mono text-[#888] bg-white/[0.02] border border-white/10">
+                                  🔒 Final Balance unlocks {formatCountdown(balanceUnlockMs)} ({formatExactDateTime(balanceUnlockMs)})
+                                </span>
+                              ) : null}
+                            </>
+                          )}
                         </div>
                       </div>
                     );
