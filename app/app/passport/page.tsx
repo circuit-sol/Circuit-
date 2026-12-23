@@ -44,6 +44,7 @@ function PassportContent() {
   const [batch, setBatch] = useState<backendApi.Batch | null>(null);
   const [loading, setLoading] = useState(true);
   const [showQR, setShowQR] = useState(false);
+  const [showReceiptInfo, setShowReceiptInfo] = useState(false);
   const [confirmingReceipt, setConfirmingReceipt] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -1071,6 +1072,15 @@ function PassportContent() {
                        status === 'cancelled' ? 'Cancelled' : 
                        'Authenticated & Minted'}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowReceiptInfo(true)}
+                      title="View full order, escrow & on-chain receipt details"
+                      aria-label="View order and on-chain receipt details"
+                      className="w-5 h-5 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/15 hover:border-white/40 text-[0.65rem] font-mono font-bold text-white/80 hover:text-white flex items-center justify-center transition-colors shrink-0"
+                    >
+                      i
+                    </button>
                   </div>
                   <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight mb-2">Garment Identity</h1>
                   <p className="text-[#888] leading-relaxed max-w-xl text-xs sm:text-sm">
@@ -1796,6 +1806,224 @@ function PassportContent() {
           </div>
         </div>
       )}
+
+      {/* Order & On-Chain Receipt Details Modal (from Passport ⓘ button) */}
+      {showReceiptInfo && order && (() => {
+        const qty = Number(order.quantity || 1);
+        const unitSizes = decodeUnitSizes(order.size, qty);
+        const paidSol = Number(order.amount_lamports || 0) / 1e9;
+        const refundedSol = Number(order.refunded_lamports || 0) / 1e9;
+        const txSig = order.purchase_signature || order.tx_signature || '';
+        const pdaAddr = order.order_address || '';
+        const vaultAddr = order.vault_address || batch?.chain_vault_address || '';
+        const buyerAddr = order.buyer_wallet || order.wallet_address || '';
+        const fmtDt = (val?: string | null) =>
+          val && !isNaN(new Date(val).getTime())
+            ? new Date(val).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+            : '—';
+        const copyVal = (val: string, label: string) => {
+          if (typeof navigator !== 'undefined' && navigator.clipboard && val) {
+            navigator.clipboard.writeText(val);
+            showToast('Copied', `${label} copied to clipboard.`);
+          }
+        };
+        const pickupLoc =
+          batch?.pickup_locations?.find((l) => l.id === order.pickup_location_id) ||
+          batch?.pickup_locations?.[0] ||
+          null;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+            onClick={() => setShowReceiptInfo(false)}
+          >
+            <div
+              className="bg-[#0B0B0D] border border-white/15 rounded-2xl sm:rounded-3xl max-w-xl w-full max-h-[85vh] overflow-y-auto p-5 sm:p-6 flex flex-col gap-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/10">
+                <div>
+                  <span className="text-[0.6rem] font-mono uppercase tracking-[0.2em] text-emerald-400 block">
+                    On-Chain Receipt &amp; Escrow Details
+                  </span>
+                  <h3 className="text-base sm:text-lg font-bold text-white mt-0.5">
+                    {activeEdition?.name || order.drop_name || 'Circuit Garment'}
+                  </h3>
+                  {batch?.name && (
+                    <span className="text-[0.68rem] font-mono text-[#888]">{batch.name}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptInfo(false)}
+                  className="w-8 h-8 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/10 text-sm text-[#aaa] hover:text-white flex items-center justify-center shrink-0"
+                  aria-label="Close receipt details"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Payment & Unit Summary Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-mono">
+                <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
+                  <span className="text-[0.58rem] uppercase text-[#777] block">Amount Paid</span>
+                  <span className="text-sm font-bold text-white mt-0.5 block">
+                    {paidSol > 0 ? `${paidSol.toFixed(4)} SOL` : `$${Number(order.amount_usd || 0).toFixed(2)}`}
+                  </span>
+                </div>
+                <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
+                  <span className="text-[0.58rem] uppercase text-[#777] block">Refunded</span>
+                  <span className={`text-sm font-bold mt-0.5 block ${refundedSol > 0 ? 'text-amber-300' : 'text-[#888]'}`}>
+                    {refundedSol.toFixed(4)} SOL
+                  </span>
+                </div>
+                <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3 col-span-2 sm:col-span-1">
+                  <span className="text-[0.58rem] uppercase text-[#777] block">Units &amp; Size(s)</span>
+                  <span className="text-sm font-bold text-white mt-0.5 block">
+                    {qty} × {unitSizes.join(', ')}
+                  </span>
+                </div>
+              </div>
+
+              {/* Order & Lifecycle Metadata */}
+              <div className="rounded-xl bg-black/40 border border-white/10 p-3.5 space-y-2 text-xs font-mono">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#777]">Order ID</span>
+                  <button
+                    type="button"
+                    onClick={() => copyVal(String(order.id || ''), 'Order ID')}
+                    className="text-white/90 hover:text-emerald-300 underline decoration-dotted truncate max-w-[65%]"
+                  >
+                    {truncateAddress(String(order.id || ''))} ⧉
+                  </button>
+                </div>
+                {!order.cancelled && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#777]">Edition Serial</span>
+                    <span className="text-white font-semibold">
+                      {order.garment_serial
+                        ? formatSerialNumber(order.garment_serial, activeEdition?.max_supply || 50)
+                        : `#${String(order.order_number || 1).padStart(2, '0')} of ${activeEdition?.max_supply || 50}`}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#777]">Purchased At</span>
+                  <span className="text-white/90">{fmtDt(order.purchased_at || order.created_at)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#777]">24h Cancel Deadline</span>
+                  <span className="text-white/90">{fmtDt(order.cancel_until)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#777]">Collection Starts</span>
+                  <span className="text-white/90">{fmtDt(batch?.release_at)}</span>
+                </div>
+                {order.collected_at && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#777]">Collected At</span>
+                    <span className="text-emerald-400">{fmtDt(order.collected_at)}</span>
+                  </div>
+                )}
+                {pickupLoc && (
+                  <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/5">
+                    <span className="text-[#777] shrink-0">Collection Point</span>
+                    <span className="text-white/90 text-right">
+                      {pickupLoc.name}{pickupLoc.city ? ` · ${pickupLoc.city}` : ''}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* On-Chain Verification Links */}
+              <div className="rounded-xl bg-black/40 border border-white/10 p-3.5 space-y-2.5 text-xs font-mono">
+                <span className="text-[0.6rem] uppercase tracking-wider text-emerald-400 block">
+                  Solana Devnet Verification Proof
+                </span>
+                {buyerAddr && isOrderOwner && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#777]">Buyer Wallet</span>
+                    <button
+                      type="button"
+                      onClick={() => copyVal(buyerAddr, 'Buyer Wallet')}
+                      className="text-white/90 hover:text-emerald-300"
+                    >
+                      {truncateAddress(buyerAddr)} ⧉
+                    </button>
+                  </div>
+                )}
+                {pdaAddr && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#777]">Order Receipt PDA</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => copyVal(pdaAddr, 'Order Receipt PDA')}
+                        className="text-white/80 hover:text-white"
+                      >
+                        {truncateAddress(pdaAddr)} ⧉
+                      </button>
+                      <a
+                        href={solanaExplorerAccountUrl(pdaAddr)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-emerald-400 hover:text-emerald-300 underline"
+                      >
+                        Explorer ↗
+                      </a>
+                    </div>
+                  </div>
+                )}
+                {vaultAddr && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#777]">Escrow Vault PDA</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => copyVal(vaultAddr, 'Escrow Vault PDA')}
+                        className="text-white/80 hover:text-white"
+                      >
+                        {truncateAddress(vaultAddr)} ⧉
+                      </button>
+                      <a
+                        href={solanaExplorerAccountUrl(vaultAddr)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-emerald-400 hover:text-emerald-300 underline"
+                      >
+                        Explorer ↗
+                      </a>
+                    </div>
+                  </div>
+                )}
+                {txSig && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#777]">Purchase Tx</span>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={solanaExplorerTxUrl(txSig)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-emerald-400 hover:text-emerald-300 underline"
+                      >
+                        Explorer ↗
+                      </a>
+                      <a
+                        href={solscanTxUrl(txSig)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-blue-400 hover:text-blue-300 underline"
+                      >
+                        Solscan ↗
+                      </a>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <SignInModal isOpen={isSignInOpen} onClose={() => setIsSignInOpen(false)} />
     </div>

@@ -7,9 +7,10 @@ import { Transaction } from '@solana/web3.js';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { getEditions } from '@/lib/db';
 import * as backendApi from '@/lib/backendApi';
-import { fetchDropsUpgradeAuthority, executeVerifiedAdminAction } from '@/lib/solana-service';
+import { fetchDropsUpgradeAuthority, executeVerifiedAdminAction, fetchVaultTransactions, type VaultTransactionItem } from '@/lib/solana-service';
 import { useAuth } from '@/lib/auth-context';
 import { getLiveSolPrice, DEFAULT_SOL_MARKET_PRICE } from '@/lib/price-service';
+import { solanaExplorerAccountUrl, solanaExplorerTxUrl, solscanTxUrl } from '@/lib/utils';
 import AdminNavbar from '@/components/AdminNavbar';
 import { showToast } from '@/components/Toast';
 
@@ -119,6 +120,22 @@ export default function AdminDashboard() {
   const [togglingFreezeBatchId, setTogglingFreezeBatchId] = useState<string | null>(null);
   const [togglingBrandId, setTogglingBrandId] = useState<string | null>(null);
   const [togglingFulfillId, setTogglingFulfillId] = useState<string | null>(null);
+  const [showPoolInfo, setShowPoolInfo] = useState(false);
+  const [inspectVaultBatchId, setInspectVaultBatchId] = useState<string | null>(null);
+  const [vaultTxHistory, setVaultTxHistory] = useState<Record<string, VaultTransactionItem[]>>({});
+  const [loadingVaultTxBatchId, setLoadingVaultTxBatchId] = useState<string | null>(null);
+
+  const openAdminVaultInspector = async (batchId: string, vaultAddress?: string) => {
+    setInspectVaultBatchId(batchId);
+    if (!vaultAddress || vaultTxHistory[batchId]) return;
+    setLoadingVaultTxBatchId(batchId);
+    try {
+      const txs = await fetchVaultTransactions(vaultAddress, 10);
+      setVaultTxHistory((prev) => ({ ...prev, [batchId]: txs }));
+    } finally {
+      setLoadingVaultTxBatchId((cur) => (cur === batchId ? null : cur));
+    }
+  };
 
   const canExecuteEscrowActions = adminRole === 'admin_authority' || isChainFallbackMode;
 
@@ -889,7 +906,18 @@ export default function AdminDashboard() {
             {/* Plain-English Money Summary */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="card-glass p-5 rounded-2xl border border-white/10">
-                <span className="text-xs text-[#888] block">Total Held</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-[#888]">Total Held</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPoolInfo(true)}
+                    title="View escrow pool breakdown across all vaults"
+                    aria-label="View escrow pool breakdown"
+                    className="w-5 h-5 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/15 hover:border-white/40 text-[0.65rem] font-mono font-bold text-white/75 hover:text-white flex items-center justify-center transition-colors shrink-0"
+                  >
+                    i
+                  </button>
+                </div>
                 {isInitialLoading ? (
                   <div className="space-y-2 animate-pulse mt-2">
                     <div className="h-7 w-28 rounded-md bg-white/10" />
@@ -1624,7 +1652,16 @@ export default function AdminDashboard() {
                             <div className="font-semibold text-white text-sm">{ed?.name || b.edition_id}</div>
                             <div className="text-[#888]">{brand?.name || 'Brand'} · {b.name}</div>
                           </div>
-                          <div className="flex flex-wrap gap-1 justify-end">
+                          <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                            <button
+                              type="button"
+                              onClick={() => openAdminVaultInspector(b.id, escrow?.vault_address || b.chain_vault_address)}
+                              title="Inspect full vault ledger, wallet & on-chain claims"
+                              aria-label="Inspect vault ledger and claims"
+                              className="w-6 h-6 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/15 hover:border-white/40 text-[0.65rem] font-mono font-bold text-white/80 hover:text-white flex items-center justify-center transition-colors shrink-0"
+                            >
+                              i
+                            </button>
                             {isManual && (
                               <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[0.65rem] font-semibold">
                                 ⚖ Manual
@@ -1719,8 +1756,21 @@ export default function AdminDashboard() {
                             <tr key={b.id} className="hover:bg-white/[0.02]">
                               <td className="p-4 font-semibold text-white">{brand?.name || 'Brand'}</td>
                               <td className="p-4">
-                                <div className="text-white font-medium">{ed?.name || b.edition_id}</div>
-                                <div className="text-[0.7rem] text-[#777]">{b.name}</div>
+                                <div className="flex items-center gap-2">
+                                  <div>
+                                    <div className="text-white font-medium">{ed?.name || b.edition_id}</div>
+                                    <div className="text-[0.7rem] text-[#777]">{b.name}</div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => openAdminVaultInspector(b.id, escrow?.vault_address || b.chain_vault_address)}
+                                    title="Inspect full vault ledger, wallet & on-chain claims"
+                                    aria-label="Inspect vault ledger and claims"
+                                    className="w-5 h-5 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/15 hover:border-white/40 text-[0.65rem] font-mono font-bold text-white/80 hover:text-white flex items-center justify-center transition-colors shrink-0"
+                                  >
+                                    i
+                                  </button>
+                                </div>
                               </td>
                               <td className="p-4">
                                 {advPaid ? (
@@ -1800,6 +1850,320 @@ export default function AdminDashboard() {
           </div>
         )}
       </main>
+
+      {/* Platform Escrow Pools Breakdown Modal (from Overview Total Held ⓘ button) */}
+      {showPoolInfo && (() => {
+        const activeOrdersList = orders.filter((o) => o.status !== 'cancelled');
+        const cancelledOrdersList = orders.filter((o) => o.status === 'cancelled');
+        const escrowList = Object.values(escrowByBatchId);
+        const totalDepositedSol = escrowList.reduce((s, e) => s + Number(e.total_deposited || 0), 0) / 1e9;
+        const totalCancelledSol = escrowList.reduce((s, e) => s + Number(e.total_cancelled || 0) + Number(e.total_admin_refunded || 0), 0) / 1e9;
+        const totalSellerPaidSol = escrowList.reduce((s, e) => s + Number(e.total_seller_paid || 0), 0) / 1e9;
+        const netOnChainSol = Math.max(0, totalDepositedSol - totalCancelledSol);
+        const manualCount = escrowList.filter((e) => e.manual_settlement).length;
+        const settledCount = escrowList.filter((e) => e.balance_claimed).length;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+            onClick={() => setShowPoolInfo(false)}
+          >
+            <div
+              className="bg-[#0B0B0D] border border-white/15 rounded-2xl sm:rounded-3xl max-w-lg w-full max-h-[85vh] overflow-y-auto p-5 sm:p-6 flex flex-col gap-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/10">
+                <div>
+                  <span className="text-[0.6rem] font-mono uppercase tracking-[0.2em] text-emerald-400 block">
+                    Platform Escrow Breakdown
+                  </span>
+                  <h3 className="text-base sm:text-lg font-bold text-white mt-0.5">All Vaults &amp; Payout Pools</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPoolInfo(false)}
+                  className="w-8 h-8 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/10 text-sm text-[#aaa] hover:text-white flex items-center justify-center shrink-0"
+                  aria-label="Close escrow breakdown"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-black/40 border border-white/10 p-3.5 space-y-2 text-xs font-mono">
+                <div className="flex justify-between">
+                  <span className="text-[#888]">Active Orders / Cancelled</span>
+                  <span className="text-white">{activeOrdersList.length} active · {cancelledOrdersList.length} cancelled</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#888]">On-Chain Gross Deposited</span>
+                  <span className="text-white">{totalDepositedSol.toFixed(4)} SOL</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#888]">On-Chain Cancelled + Refunded</span>
+                  <span className="text-red-300">-{totalCancelledSol.toFixed(4)} SOL</span>
+                </div>
+                <div className="flex justify-between pt-1.5 border-t border-white/10 font-bold">
+                  <span className="text-white">Net On-Chain Volume</span>
+                  <span className="text-white">{netOnChainSol.toFixed(4)} SOL (≈ ${(netOnChainSol * liveSolPrice).toFixed(2)})</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#888]">Claimed by Creators So Far</span>
+                  <span className="text-emerald-300 font-bold">{totalSellerPaidSol.toFixed(4)} SOL</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#888]">Remaining Across Vaults</span>
+                  <span className="text-amber-300 font-bold">{Math.max(0, netOnChainSol - totalSellerPaidSol).toFixed(4)} SOL</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5 text-center text-xs font-mono">
+                <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
+                  <span className="text-lg font-bold text-cyan-300 block">{frozenCount}</span>
+                  <span className="text-[0.6rem] text-[#888]">Frozen</span>
+                </div>
+                <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
+                  <span className="text-lg font-bold text-amber-300 block">{manualCount}</span>
+                  <span className="text-[0.6rem] text-[#888]">Manual Settle</span>
+                </div>
+                <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
+                  <span className="text-lg font-bold text-emerald-300 block">{settledCount}</span>
+                  <span className="text-[0.6rem] text-[#888]">Fully Settled</span>
+                </div>
+              </div>
+
+              <p className="text-[0.68rem] text-[#888] leading-relaxed">
+                Open the <strong>Payments</strong> tab and click any batch&apos;s <strong>i</strong> button to inspect individual creator wallets, claim schedules, and live Solana transactions.
+              </p>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Admin Vault & Claim Inspector Modal (from Payments tab ⓘ buttons) */}
+      {inspectVaultBatchId && (() => {
+        const b = allBatches.find((x) => x.id === inspectVaultBatchId);
+        if (!b) return null;
+        const ed = editions.find((e) => e.id === b.edition_id);
+        const brand = brands.find((br) => br.id === (b.brand_id || ed?.brand_id));
+        const escrow = escrowByBatchId[b.id];
+        const isSuspended = brand ? suspendedBrandIds.includes(brand.id) : false;
+
+        const depositedSol = Number(escrow?.total_deposited || 0) / 1e9;
+        const topupsSol = Number(escrow?.total_topups || 0) / 1e9;
+        const cancelledSol = Number(escrow?.total_cancelled || 0) / 1e9;
+        const adminRefundedSol = Number(escrow?.total_admin_refunded || 0) / 1e9;
+        const sellerPaidSol = Number(escrow?.total_seller_paid || 0) / 1e9;
+        const redirectedSol = Number(escrow?.total_redirected || 0) / 1e9;
+        const availableSol = Math.max(
+          0,
+          depositedSol + topupsSol - cancelledSol - adminRefundedSol - sellerPaidSol - redirectedSol
+        );
+
+        const walletDest = escrow?.seller_payment_wallet || b.chain_terms?.payment_wallet || brand?.payment_wallet_address || '';
+        const vaultAddr = escrow?.vault_address || b.chain_vault_address || '';
+        const batchAddr = escrow?.batch_address || b.chain_batch_address || '';
+        const openDisputesForEd = disputes.filter(
+          (d) => d.drop_id === b.edition_id && (d.status === 'active' || d.status === 'investigating')
+        ).length;
+        const txs = vaultTxHistory[b.id] || [];
+        const isLoadingTxs = loadingVaultTxBatchId === b.id;
+
+        const fmtDt = (val?: string | null) =>
+          val && !isNaN(new Date(val).getTime())
+            ? new Date(val).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+            : '—';
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+            onClick={() => setInspectVaultBatchId(null)}
+          >
+            <div
+              className="bg-[#0B0B0D] border border-white/15 rounded-2xl sm:rounded-3xl max-w-2xl w-full max-h-[85vh] overflow-y-auto p-5 sm:p-6 flex flex-col gap-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/10">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[0.6rem] font-mono uppercase tracking-[0.2em] text-emerald-400">
+                      Admin Vault &amp; Claim Inspector
+                    </span>
+                    {isSuspended && (
+                      <span className="text-[0.6rem] font-mono px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/30">
+                        Brand Suspended
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-base sm:text-lg font-bold text-white mt-0.5">{ed?.name || b.edition_id}</h3>
+                  <span className="text-[0.68rem] font-mono text-[#888]">
+                    {brand?.name || 'Brand'} · {b.name} · Seq #{escrow?.admin_sequence || '0'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectVaultBatchId(null)}
+                  className="w-8 h-8 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/10 text-sm text-[#aaa] hover:text-white flex items-center justify-center shrink-0"
+                  aria-label="Close vault inspector"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Creator Payout Destination Wallet */}
+              <div className="rounded-xl bg-emerald-500/[0.05] border border-emerald-500/25 p-3.5 text-xs font-mono space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[0.6rem] uppercase tracking-wider text-emerald-300">Creator Payout Wallet</span>
+                  {walletDest && (
+                    <a
+                      href={solanaExplorerAccountUrl(walletDest)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-emerald-400 hover:text-emerald-300 underline"
+                    >
+                      Explorer ↗
+                    </a>
+                  )}
+                </div>
+                {walletDest ? (
+                  <button
+                    type="button"
+                    onClick={() => copyText(walletDest, 'Creator Payout Wallet')}
+                    className="text-white break-all text-left hover:text-emerald-300"
+                  >
+                    {walletDest} ⧉
+                  </button>
+                ) : (
+                  <span className="text-[#888]">Not initialized</span>
+                )}
+              </div>
+
+              {/* Complete On-Chain Vault Accounting */}
+              <div className="rounded-xl bg-black/40 border border-white/10 p-3.5 space-y-2 text-xs font-mono">
+                <span className="text-[0.6rem] uppercase tracking-wider text-[#888] block mb-1">On-Chain Vault Ledger</span>
+                <div className="flex justify-between">
+                  <span className="text-[#888]">Total Deposited</span>
+                  <span className="text-white">{depositedSol.toFixed(4)} SOL</span>
+                </div>
+                {topupsSol > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-[#888]">Admin Top-Ups</span>
+                    <span className="text-blue-300">+{topupsSol.toFixed(4)} SOL</span>
+                  </div>
+                )}
+                <div className="flex justify-between">
+                  <span className="text-[#888]">Buyer Cancellations</span>
+                  <span className="text-red-300">-{cancelledSol.toFixed(4)} SOL</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#888]">Admin Dispute Refunds</span>
+                  <span className="text-red-300">-{adminRefundedSol.toFixed(4)} SOL</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#888]">Paid to Creator Wallet</span>
+                  <span className="text-emerald-300 font-bold">-{sellerPaidSol.toFixed(4)} SOL</span>
+                </div>
+                {redirectedSol > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-[#888]">Admin Redirected</span>
+                    <span className="text-amber-300">-{redirectedSol.toFixed(4)} SOL</span>
+                  </div>
+                )}
+                <div className="flex justify-between pt-1.5 border-t border-white/10 font-bold">
+                  <span className="text-amber-300">Available Vault Balance</span>
+                  <span className="text-amber-300">
+                    {availableSol.toFixed(4)} SOL <span className="text-[#888] font-normal">(≈ ${(availableSol * liveSolPrice).toFixed(2)})</span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Claim & Control Flags */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs font-mono">
+                <div className="rounded-xl bg-white/[0.02] border border-white/10 p-3 space-y-1">
+                  <span className="text-[0.58rem] uppercase text-[#777] block">30% Advance</span>
+                  <span className={`font-bold block ${escrow?.advance_claimed ? 'text-emerald-400' : 'text-amber-300'}`}>
+                    {escrow?.advance_claimed ? '✓ Claimed by Creator' : '⏳ Not Yet Claimed'}
+                  </span>
+                  <span className="text-[0.62rem] text-[#888] block">
+                    Eligible: {fmtDt(escrow?.advance_eligible_at || b.advance_eligible_at)}
+                  </span>
+                </div>
+                <div className="rounded-xl bg-white/[0.02] border border-white/10 p-3 space-y-1">
+                  <span className="text-[0.58rem] uppercase text-[#777] block">70% Final Balance</span>
+                  <span className={`font-bold block ${escrow?.balance_claimed ? 'text-emerald-400' : 'text-amber-300'}`}>
+                    {escrow?.balance_claimed ? '✓ Released to Creator' : escrow?.manual_settlement ? '⚖ Manual Settlement' : '⏳ Not Yet Claimed'}
+                  </span>
+                  <span className="text-[0.62rem] text-[#888] block">
+                    Eligible: {fmtDt(escrow?.balance_eligible_at || b.balance_eligible_at)}
+                  </span>
+                </div>
+                <div className="rounded-xl bg-white/[0.02] border border-white/10 p-3 space-y-1">
+                  <span className="text-[0.58rem] uppercase text-[#777] block">Vault Freeze Status</span>
+                  <span className={`font-bold block ${escrow?.frozen ? 'text-cyan-300' : 'text-emerald-400'}`}>
+                    {escrow?.frozen ? '❄️ Frozen (Payouts Blocked)' : 'Active (Unfrozen)'}
+                  </span>
+                </div>
+                <div className="rounded-xl bg-white/[0.02] border border-white/10 p-3 space-y-1">
+                  <span className="text-[0.58rem] uppercase text-[#777] block">Open Disputes</span>
+                  <span className={`font-bold block ${openDisputesForEd > 0 ? 'text-red-400' : 'text-emerald-400'}`}>
+                    {openDisputesForEd > 0 ? `🔴 ${openDisputesForEd} Open Dispute(s)` : '🟢 0 Open Disputes'}
+                  </span>
+                </div>
+              </div>
+
+              {/* On-Chain Addresses & Live Vault Transactions */}
+              <div className="rounded-xl bg-black/40 border border-white/10 p-3.5 space-y-2 text-xs font-mono">
+                <div className="flex items-center justify-between">
+                  <span className="text-[0.6rem] uppercase tracking-wider text-[#888]">Live Vault Transactions (Devnet)</span>
+                  <div className="flex items-center gap-3">
+                    {batchAddr && (
+                      <a href={solanaExplorerAccountUrl(batchAddr)} target="_blank" rel="noopener noreferrer" className="text-[0.62rem] text-[#aaa] hover:text-white underline">
+                        Batch PDA ↗
+                      </a>
+                    )}
+                    {vaultAddr && (
+                      <a href={solanaExplorerAccountUrl(vaultAddr)} target="_blank" rel="noopener noreferrer" className="text-[0.62rem] text-emerald-400 hover:text-emerald-300 underline">
+                        Vault PDA ↗
+                      </a>
+                    )}
+                  </div>
+                </div>
+                {isLoadingTxs ? (
+                  <div className="space-y-2 py-2 animate-pulse">
+                    <div className="h-6 rounded bg-white/[0.06]" />
+                    <div className="h-6 rounded bg-white/[0.06]" />
+                  </div>
+                ) : txs.length === 0 ? (
+                  <p className="text-[0.68rem] text-[#666] py-1">No recent Solana transactions found for this vault.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                    {txs.map((tx) => (
+                      <div key={tx.signature} className="flex items-center justify-between gap-2 py-1.5 px-2.5 rounded-lg bg-white/[0.02] border border-white/5">
+                        <div className="min-w-0">
+                          <span className={`text-[0.65rem] font-semibold ${tx.err ? 'text-red-400' : 'text-white/90'}`}>
+                            {shortAddr(tx.signature)}
+                          </span>
+                          <span className="text-[0.6rem] text-[#777] block">
+                            {tx.blockTime ? new Date(tx.blockTime * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Confirmed'}
+                            {tx.err ? ' · Failed' : ''}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 text-[0.62rem]">
+                          <a href={solanaExplorerTxUrl(tx.signature)} target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:text-emerald-300 underline">
+                            Explorer ↗
+                          </a>
+                          <a href={solscanTxUrl(tx.signature)} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">
+                            Solscan ↗
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

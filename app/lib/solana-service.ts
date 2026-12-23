@@ -964,6 +964,37 @@ export async function fetchOnChainOrderReceipt(orderPdaAddress: string): Promise
   }
 }
 
+export interface VaultTransactionItem {
+  signature: string;
+  blockTime: number | null;
+  err: boolean;
+  memo: string | null;
+}
+
+/**
+ * Fetches recent confirmed Solana transactions touching a BatchVault PDA
+ * so Creators and Admins can inspect deposits, refunds, freezes, and 30%/70% payout claims.
+ */
+export async function fetchVaultTransactions(
+  vaultAddress: string,
+  limit = 10
+): Promise<VaultTransactionItem[]> {
+  if (!vaultAddress) return [];
+  try {
+    const pubkey = new PublicKey(vaultAddress);
+    const connection = new Connection(RPC_ENDPOINT, 'confirmed');
+    const sigs = await connection.getSignaturesForAddress(pubkey, { limit });
+    return sigs.map((s) => ({
+      signature: s.signature,
+      blockTime: typeof s.blockTime === 'number' ? s.blockTime : null,
+      err: Boolean(s.err),
+      memo: s.memo || null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 // ── Demo Controls ────────────────────────────────────────────────────
 
 export function resetState(): void {

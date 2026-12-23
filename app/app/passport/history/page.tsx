@@ -434,13 +434,27 @@ export default function HistoryPage() {
                     {/* Meta Specs */}
                     <div className="p-6 flex flex-col gap-6 flex-1 justify-between">
                       <div className="space-y-3">
-                        <div className="flex justify-between items-baseline">
+                        <div className="flex justify-between items-center gap-2">
                           <span className="text-[0.6rem] font-bold text-[#666] uppercase tracking-[0.15em] font-mono">
                             {order.created_at && !isNaN(new Date(order.created_at).getTime())
                               ? new Date(order.created_at).toLocaleDateString()
                               : 'Recent'}
                           </span>
-                          <span className="text-xs text-[#888] font-mono">Size: {order.size || 'M'}</span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-[#888] font-mono">Size: {order.size || 'M'}</span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOrderClick(order);
+                              }}
+                              title="View full receipt & escrow details"
+                              aria-label="View full receipt and escrow details"
+                              className="w-5 h-5 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/15 hover:border-white/40 text-[0.65rem] font-mono font-bold text-white/80 hover:text-white flex items-center justify-center transition-colors shrink-0"
+                            >
+                              i
+                            </button>
+                          </div>
                         </div>
                         <h3 className="text-xl font-bold tracking-tight text-white group-hover:text-white/95 transition-colors">
                           {garmentName}
